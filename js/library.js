@@ -33,6 +33,7 @@ export function mountLibrary(root) {
   let labels = {};     // 預設類別的自訂顯示名稱，存在筆記庫的 .secondbrain/library.json
   let labelsLoaded = false;
   let busy = false;
+  const expanded = new Set(); // 用三角形展開的類別
 
   const tabFolder = h('button', { class: 'tab', type: 'button', onclick: () => { mode = 'folder'; render(); } }, '📁 依資料夾');
   const tabTag = h('button', { class: 'tab', type: 'button', onclick: () => { mode = 'tag'; render(); } }, '🏷️ 依標籤');
@@ -104,10 +105,7 @@ export function mountLibrary(root) {
       h('button', { type: 'button', onclick: () => { sort = sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: k === 'date' || k === 'size' ? -1 : 1 }; render(); } },
         label, sort.key === k ? (sort.dir > 0 ? ' ▲' : ' ▼') : ''))));
     const rows = [
-      ...dirs.map((d) => h('tr', { class: 'dir', onclick: d.go },
-        h('td', { class: 'c-name' }, h('button', { type: 'button', class: 'linkish' }, `${d.ico} ${d.name}`)),
-        h('td', { class: 'c-date' }, ''), h('td', { class: 'c-type' }, '類別'), h('td', { class: 'c-tags' }, ''),
-        h('td', { class: 'c-size' }, `${d.count} 份`))),
+      ...dirs.flatMap((d) => dirRows(d, 0)),
       ...sorted.map((n) => {
         const site = sourceSite(n.source);
         const folder = n.path.includes('/') ? n.path.slice(0, n.path.lastIndexOf('/')) : '';
@@ -124,6 +122,29 @@ export function mountLibrary(root) {
     return h('div', { class: 'details-wrap' }, h('table', { class: 'details' }, h('thead', {}, head), h('tbody', {}, rows)));
   }
 
+  /** 三角形：有子類別才顯示，點了在原地展開／收合，不會進入類別 */
+  function twisty(d) {
+    if (!d.path || !d.kids) return h('span', { class: 'twisty none', 'aria-hidden': 'true' });
+    const open = expanded.has(d.path);
+    return h('button', {
+      type: 'button', class: `twisty${open ? ' open' : ''}`, 'aria-expanded': open ? 'true' : 'false',
+      'aria-label': `${open ? '收合' : '展開'}「${d.path}」的子類別`, title: open ? '收合子類別' : '展開子類別',
+      onclick: (e) => { e.stopPropagation(); open ? expanded.delete(d.path) : expanded.add(d.path); render(); },
+    }, '▶');
+  }
+
+  /** 詳細資料裡的一列類別；展開時接著列出子類別（可以一層層往下展開） */
+  function dirRows(d, depth) {
+    const row = h('tr', { class: 'dir', onclick: d.go },
+      h('td', { class: 'c-name' },
+        h('span', { class: 'tree', style: `padding-left:${depth * 22}px` }, twisty(d),
+          h('button', { type: 'button', class: 'linkish' }, `${d.ico} ${d.name}`))),
+      h('td', { class: 'c-date' }, ''), h('td', { class: 'c-type' }, depth ? '子類別' : '類別'), h('td', { class: 'c-tags' }, ''),
+      h('td', { class: 'c-size' }, `${d.count} 份`));
+    if (!d.path || !expanded.has(d.path)) return [row];
+    return [row, ...d.children().flatMap((c) => dirRows(c, depth + 1))];
+  }
+
   function crumbs(parts, tools) {
     return h('div', { class: 'crumbs' }, parts.flatMap((p, i) => [
       i ? h('span', { 'aria-hidden': 'true' }, '›') : null,
@@ -132,11 +153,17 @@ export function mountLibrary(root) {
   }
 
   function shelf(d) {
-    return h('button', { class: 'shelf', type: 'button', onclick: d.go },
-      h('span', { class: 'ico', 'aria-hidden': 'true' }, d.ico),
-      h('span', { class: 'nm' }, d.name),
-      d.sub ? h('span', { class: 'ct' }, d.sub) : null,
-      h('span', { class: 'ct' }, `${d.count} 份`));
+    const open = d.path && d.kids && expanded.has(d.path);
+    return h('div', { class: `shelf${open ? ' open' : ''}` },
+      h('div', { class: 'shelf-top' },
+        twisty(d),
+        h('button', { class: 'shelf-main', type: 'button', onclick: d.go },
+          h('span', { class: 'ico', 'aria-hidden': 'true' }, d.ico),
+          h('span', { class: 'nm' }, d.name),
+          d.sub ? h('span', { class: 'ct' }, d.sub) : null,
+          h('span', { class: 'ct' }, `${d.count} 份`))),
+      open ? h('ul', { class: 'kids' }, d.children().map((c) => h('li', {}, h('button', { type: 'button', onclick: c.go },
+        `📁 ${c.name}`, h('span', { class: 'ct' }, ` ${c.count} 份${c.kids ? '・有子類別' : ''}`))))) : null);
   }
 
   function folderLabel(path) {
@@ -212,22 +239,38 @@ export function mountLibrary(root) {
     });
   }
 
+  /** parent 底下一層的類別，count 是裡面（含更深層）看得見的檔案數 */
+  function childDirs(parent, all, known) {
+    const prefix = parent ? parent + '/' : '';
+    const subs = new Map();
+    for (const p of known) {
+      if (!p.startsWith(prefix) || p === parent) continue;
+      const rest = p.slice(prefix.length);
+      if (!rest.includes('/')) subs.set(rest, 0);
+    }
+    for (const n of all) {
+      if (!n.path.startsWith(prefix)) continue;
+      const rest = n.path.slice(prefix.length);
+      const i = rest.indexOf('/');
+      if (i >= 0) { const d = rest.slice(0, i); subs.set(d, (subs.get(d) || 0) + 1); }
+    }
+    return [...subs.keys()].sort((a, b) => a.localeCompare(b)).map((d) => {
+      const path = prefix + d;
+      const top = !parent && SHELF[d];
+      return {
+        path, ico: top ? SHELF[d][0] : '📁', name: top ? `${d} ${shelfName(d)}` : d, sub: top ? SHELF[d][2] : '', count: subs.get(d),
+        kids: known.some((p) => p.startsWith(path + '/')),
+        children: () => childDirs(path, all, known),
+        go: () => { cwd = path; render(); },
+      };
+    });
+  }
+
   function renderFolder(all) {
     const prefix = cwd ? cwd + '/' : '';
     const known = folderPaths(vault.files);
     if (cwd && !known.includes(cwd)) cwd = '';
-    const subs = new Map();
-    for (const p of known) {
-      if (!p.startsWith(prefix) || p === cwd) continue;
-      const rest = p.slice(prefix.length);
-      if (!rest.includes('/')) subs.set(rest, 0);
-    }
-    const here = [];
-    for (const n of all.filter((x) => x.path.startsWith(prefix))) {
-      const rest = n.path.slice(prefix.length);
-      const i = rest.indexOf('/');
-      if (i < 0) here.push(n); else { const d = rest.slice(0, i); subs.set(d, (subs.get(d) || 0) + 1); }
-    }
+    const here = all.filter((n) => n.path.startsWith(prefix) && !n.path.slice(prefix.length).includes('/'));
 
     const parts = [{ label: '📚 書庫', go: () => { cwd = ''; render(); } }];
     const segs = cwd ? cwd.split('/') : [];
@@ -240,10 +283,7 @@ export function mountLibrary(root) {
     body.append(crumbs(parts, tools));
     if (busy) body.append(h('p', { class: 'muted' }, '更新筆記庫中…'));
 
-    const dirs = [...subs.keys()].sort((a, b) => a.localeCompare(b)).map((d) => {
-      const top = !cwd && SHELF[d];
-      return { ico: top ? SHELF[d][0] : '📁', name: top ? `${d} ${shelfName(d)}` : d, sub: top ? SHELF[d][2] : '', count: subs.get(d), go: () => { cwd = prefix + d; render(); } };
-    });
+    const dirs = childDirs(cwd, all, known);
     list(dirs, here);
     if (cwd && !dirs.length && !here.length) body.append(h('p', { class: 'muted' }, '這個類別裡還沒有東西。上傳時在「資料夾」選這個類別，筆記就會放進來。'));
   }
