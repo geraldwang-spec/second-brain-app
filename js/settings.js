@@ -33,11 +33,30 @@ export function mountSettings(root) {
   syncProvider();
   const result = h('p', { class: 'muted' });
 
+  // 語音輸入：改了就存，不用按「儲存並測試連線」
+  const autoSend = h('input', { type: 'checkbox', checked: s.voiceAutoSend !== false });
+  const silence = h('select', {}, [1, 1.5, 2, 2.5, 3, 4].map((v) => h('option', { value: String(v), selected: Number(s.voiceSilence || 1.5) === v }, `${v} 秒`)));
+  const handsFree = h('input', { type: 'checkbox', checked: s.voiceHandsFree === true });
+  const syncVoice = () => { silence.disabled = !autoSend.checked; handsFree.disabled = !autoSend.checked; };
+  const saveVoice = () => {
+    syncVoice();
+    saveSettings({ ...loadSettings(), voiceAutoSend: autoSend.checked, voiceSilence: Number(silence.value), voiceHandsFree: handsFree.checked && autoSend.checked });
+    toast('語音設定已儲存');
+  };
+  [autoSend, silence, handsFree].forEach((el) => el.addEventListener('change', saveVoice));
+  syncVoice();
+  const voiceCard = h('div', { class: 'card', style: 'margin-top:20px' },
+    h('h3', { style: 'margin-top:0' }, '語音輸入'),
+    h('label', { class: 'check' }, autoSend, ' 說完停一下就自動送出'),
+    h('div', { class: 'field', style: 'max-width:220px' }, h('label', {}, '停頓多久算說完'), silence),
+    h('label', { class: 'check' }, handsFree, ' 免手持：回答完自動再聽下一句'),
+    h('p', { class: 'muted' }, '送出前會倒數，可以按「取消」改成自己修改後再送。關掉自動送出時，說完要再按一次 🎤，確認文字後按 ↑ 送出。免手持在 iPhone、iPad 上可能要再按一次 🎤 才會開始聽。'));
+
   const collect = () => ({ owner: owner.value.trim(), repo: repo.value.trim(), branch: branch.value.trim() || 'main', token: token.value.trim(), anthropicKey: key.value.trim(), model: model.value, provider: provider.value, geminiKey: gKey.value.trim(), geminiModel: gModel.value });
 
   const saveBtn = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
     const n = collect();
-    saveSettings(n);
+    saveSettings({ ...loadSettings(), ...n });
     result.className = 'muted';
     result.textContent = '測試連線中…';
     try {
@@ -77,6 +96,7 @@ export function mountSettings(root) {
       geminiBox),
     h('div', { class: 'row' }, saveBtn),
     result,
+    voiceCard,
     h('div', { class: 'card', style: 'margin-top:20px' },
       h('h3', { style: 'margin-top:0' }, '資料與安全'),
       h('p', { class: 'muted' }, 'token 和金鑰只存在這台裝置的瀏覽器裡，網頁直接連到 GitHub 和 Anthropic，不經過其他伺服器。在公用電腦用完請按「清除這台裝置的設定」。'),

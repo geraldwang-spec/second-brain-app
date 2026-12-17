@@ -92,6 +92,10 @@ textarea { resize: vertical; min-height: 90px; line-height: 1.5; }
 .mode-note { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .mic-hint { font-size: 12px; color: var(--danger); white-space: nowrap; }
 .mic-hint:empty { display: none; }
+.mic-hint.counting { color: var(--accent); display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.hint-cancel { border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 999px; padding: 4px 12px; min-height: 32px; cursor: pointer; font-size: 13px; }
+label.check { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-weight: 400; cursor: pointer; }
+label.check input { width: 20px; height: 20px; }
 .mic-hint:not(:empty) + .mode-note { display: none; }
 .composer-btn { width: 40px; height: 40px; flex-shrink: 0; border-radius: 50%; border: 1px solid var(--border); background: var(--panel); cursor: pointer; font-size: 18px; display: grid; place-items: center; }
 .composer-btn.mic.on { background: var(--danger); border-color: var(--danger); animation: pulse 1.2s ease-in-out infinite; }

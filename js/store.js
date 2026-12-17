@@ -12,6 +12,9 @@ export const DEFAULT_SETTINGS = {
   provider: 'claude', // claude | gemini
   geminiKey: '',
   geminiModel: 'gemini-3.1-flash-lite',
+  voiceAutoSend: true, // 語音說完停一下就自動送出
+  voiceSilence: 1.5, // 停頓幾秒算說完
+  voiceHandsFree: false, // 回答完自動再聽下一句
 };
 
 export function loadSettings() {

@@ -6,6 +6,7 @@ import { snippet } from './search.js';
 import { aiEnabled, aiName, answer } from './ai.js';
 import { sourceSite } from './notes.js';
 import { speechSupported, createDictation, UNSUPPORTED_MSG } from './voice.js';
+import { loadSettings } from './store.js';
 
 const SUGGEST = ['我之前學過哪些 Python 的東西？', '有沒有踩坑紀錄跟 Nginx 有關？', '第二大腦的資料夾怎麼分？'];
 const STORE_KEY = 'sb.chats.v1';
@@ -84,25 +85,100 @@ export function mountChat(root) {
   send.addEventListener('click', () => (busy ? controller?.abort() : ask(input.value)));
 
   // ---- 語音輸入 ----
+  // 說完停一下（預設 1.5 秒）就自動送出，送出前畫面會倒數，可以按「取消」。設定頁可以關掉或調整秒數。
   let base = '';
+  let silenceTimer = null;
+  let tickTimer = null;
+  let deadline = 0;
+  let lastHeard = 0;
+  let autoCancelled = false;
+  let handsFreeArmed = false; // 這一題是用語音送出的，回答完要不要再聽
+  const prefs = () => {
+    const st = loadSettings();
+    const sec = Math.min(5, Math.max(0.8, Number(st.voiceSilence) || 1.5));
+    return { auto: st.voiceAutoSend !== false, wait: sec * 1000, handsFree: st.voiceHandsFree === true };
+  };
+  const counting = () => !!silenceTimer;
+
+  function renderHint() {
+    if (counting()) {
+      const left = Math.max(0, deadline - Date.now());
+      // 還在說話時（剛收到聲音）不顯示倒數，免得一直跳
+      if (Date.now() - lastHeard > 400) {
+        micHint.className = 'mic-hint counting';
+        micHint.replaceChildren(
+          h('span', {}, `${(left / 1000).toFixed(1)} 秒後送出`),
+          h('button', { type: 'button', class: 'hint-cancel', onclick: cancelAuto }, '取消'));
+        return;
+      }
+    }
+    micHint.className = 'mic-hint';
+    if (dictation.listening) micHint.textContent = prefs().auto ? '聆聽中…說完停一下就會送出' : '聆聽中…說完再按一次 🎤';
+    else micHint.textContent = '';
+  }
+  function clearCountdown() {
+    clearTimeout(silenceTimer); clearInterval(tickTimer);
+    silenceTimer = tickTimer = null;
+  }
+  function armCountdown() {
+    const p = prefs();
+    if (!p.auto || autoCancelled || !input.value.trim()) return;
+    clearCountdown();
+    deadline = Date.now() + p.wait;
+    silenceTimer = setTimeout(voiceSend, p.wait);
+    tickTimer = setInterval(renderHint, 100);
+  }
+  function voiceSend() {
+    clearCountdown();
+    if (dictation.listening) dictation.stop();
+    renderHint();
+    if (busy) return; // 上一題還在回答，文字留在輸入框
+    ask(input.value, { voice: true });
+  }
+  function cancelAuto() {
+    autoCancelled = true;
+    clearCountdown();
+    if (dictation.listening) dictation.stop();
+    renderHint();
+    toast('已取消自動送出，可以修改後按 ↑ 送出');
+    input.focus?.();
+  }
   const dictation = createDictation({
     lang: 'zh-TW',
-    onText: (fin, interim) => { input.value = base + fin + interim; autosize(); },
+    onText: (fin, interim) => {
+      input.value = base + fin + interim; autosize();
+      lastHeard = Date.now();
+      armCountdown();
+      renderHint();
+    },
     onState: (on) => {
       mic.classList.toggle('on', on);
       mic.setAttribute('aria-label', on ? '停止語音輸入' : '語音輸入');
-      micHint.textContent = on ? '聆聽中…說完再按一次 🎤' : '';
-      if (!on) input.focus?.();
+      renderHint();
+      if (!on && !counting()) input.focus?.();
     },
-    onError: (msg) => { micHint.textContent = ''; toast(msg, 8000); },
+    onError: (msg) => { clearCountdown(); renderHint(); toast(msg, 8000); },
   });
-  if (!speechSupported()) { mic.classList.add('unsupported'); mic.title = UNSUPPORTED_MSG; }
-  mic.addEventListener('click', () => {
+  function listen() {
     if (!speechSupported()) { toast(UNSUPPORTED_MSG, 8000); return; }
-    if (dictation.listening) { dictation.stop(); return; }
+    autoCancelled = false;
+    clearCountdown();
     base = input.value && !/\s$/.test(input.value) ? `${input.value} ` : input.value;
     dictation.start();
+  }
+  if (!speechSupported()) { mic.classList.add('unsupported'); mic.title = UNSUPPORTED_MSG; }
+  mic.addEventListener('click', () => {
+    if (counting() || dictation.listening) {
+      // 開著自動送出時，按 🎤 等於「說完了，現在送出」
+      if (prefs().auto && input.value.trim() && !autoCancelled) { voiceSend(); return; }
+      clearCountdown(); dictation.stop(); renderHint(); return;
+    }
+    listen();
   });
+  // 自己動手改文字，就不自動送出
+  input.addEventListener('keydown', () => { if (counting()) cancelAutoQuiet(); });
+  input.addEventListener('pointerdown', () => { if (counting()) cancelAutoQuiet(); });
+  function cancelAutoQuiet() { autoCancelled = true; clearCountdown(); if (dictation.listening) dictation.stop(); renderHint(); }
 
   // ---- 對話紀錄 ----
   function toggleDrawer(open = drawer.hidden) {
@@ -217,10 +293,12 @@ export function mountChat(root) {
     send.title = on ? '停止回答' : '送出';
   }
 
-  async function ask(q) {
+  async function ask(q, { voice = false } = {}) {
     q = String(q || '').trim();
     if (!q || busy) return;
+    handsFreeArmed = voice;
     if (!vault.configured()) { toast('請先到「設定」連上 GitHub 筆記庫'); location.hash = '#settings'; return; }
+    clearCountdown();
     if (dictation.listening) dictation.stop();
     setBusy(true);
     log.querySelector('.chat-empty')?.remove();
@@ -275,6 +353,10 @@ export function mountChat(root) {
       controller = null;
       setBusy(false);
       scroll();
+      // 免手持：用語音問的，回答完自動再聽下一句
+      if (handsFreeArmed && prefs().handsFree && !m.error && !m.stopped && speechSupported()) {
+        setTimeout(() => { if (!busy && !dictation.listening) listen(); }, 600);
+      }
     }
   }
 
