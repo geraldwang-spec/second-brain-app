@@ -51,9 +51,10 @@ export class Gemini {
     this.fetch = fetchImpl || ((...a) => fetch(...a));
   }
 
-  async post(method, body, query = '') {
+  async post(method, body, query = '', signal) {
     const res = await this.fetch(`${API}/models/${encodeURIComponent(this.model)}:${method}${query}`, {
       method: 'POST',
+      signal,
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.apiKey },
       body: JSON.stringify(body),
     });
@@ -79,8 +80,8 @@ export class Gemini {
   }
 
   /** 串流回覆，onText 收到每一小段文字；回傳完整文字 */
-  async stream(opts, onText) {
-    const res = await this.post('streamGenerateContent', this.body(opts), '?alt=sse');
+  async stream(opts, onText, signal) {
+    const res = await this.post('streamGenerateContent', this.body(opts), '?alt=sse', signal);
     if (!res.body?.getReader) { const t = textFromResponse(await res.json()); onText?.(t); return t; }
     const reader = res.body.getReader();
     const dec = new TextDecoder();

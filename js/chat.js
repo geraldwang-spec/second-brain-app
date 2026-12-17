@@ -1,60 +1,251 @@
-// 對話查詢：先在筆記裡搜尋，再（有 API 金鑰時）請 Claude 根據段落回答，每個回答都附出處。
+// 對話查詢：像聊天一樣一問一答，可以追問。每個回答先在筆記裡搜尋，再（有 API 金鑰時）請 AI 根據段落回答，並附出處。
+// 對話紀錄存在這台裝置（瀏覽器的 localStorage），可以開新對話、切換或刪除舊對話。
 import { h, renderMarkdown, hydrate, openNote, toast } from './ui.js';
 import { vault } from './vault.js';
 import { snippet } from './search.js';
 import { aiEnabled, aiName, answer } from './ai.js';
 import { sourceSite } from './notes.js';
+import { speechSupported, createDictation, UNSUPPORTED_MSG } from './voice.js';
 
 const SUGGEST = ['我之前學過哪些 Python 的東西？', '有沒有踩坑紀錄跟 Nginx 有關？', '第二大腦的資料夾怎麼分？'];
+const STORE_KEY = 'sb.chats.v1';
+const MAX_CHATS = 40;
+
+// ---- 對話紀錄（存在這台裝置） ----
+function loadChats() {
+  try { return JSON.parse(localStorage.getItem(STORE_KEY) || '[]').filter((c) => c && Array.isArray(c.messages)); } catch { return []; }
+}
+function saveChats(list) {
+  const keep = list.filter((c) => c.messages.length).sort((a, b) => b.updated - a.updated).slice(0, MAX_CHATS);
+  if (!keep.length) { try { localStorage.removeItem(STORE_KEY); } catch { /* ignore */ } return; }
+  for (let n = keep.length; n > 0; n--) {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(keep.slice(0, n))); return; } catch { /* 空間不夠就少存幾段舊對話 */ }
+  }
+}
+/** 出處只存需要的欄位，避免紀錄太大 */
+const packHits = (hits) => hits.map((x) => ({ path: x.doc.path, heading: x.doc.heading || '', text: String(x.doc.text || '').slice(0, 1500), source: x.doc.source || '' }));
+const unpackHits = (list = []) => list.map((d) => ({ doc: d }));
+const newChat = () => ({ id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, title: '', updated: Date.now(), messages: [] });
+
+function when(ts) {
+  const d = new Date(ts);
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  if (d.toDateString() === now.toDateString()) return `今天 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
 
 export function mountChat(root) {
-  const history = []; // 給 Claude 的對話紀錄（純文字）
-  let lastQuestion = '';
+  let chat = newChat();
   let busy = false;
+  let controller = null;
 
+  // ---- 畫面 ----
   const log = h('div', { class: 'chat-log', 'aria-live': 'polite' });
-  const input = h('textarea', { rows: 1, placeholder: '問你的筆記，例如：我之前怎麼設定 Nginx 限流？', 'aria-label': '輸入問題' });
-  const send = h('button', { class: 'btn primary', type: 'button' }, '送出');
-  const modeNote = h('div', { class: 'muted', style: 'padding:0 16px 6px;font-size:12px' });
+  const input = h('textarea', { rows: 1, placeholder: '問你的筆記…（可以打字，或按 🎤 用說的）', 'aria-label': '輸入問題', enterkeyhint: 'send' });
+  const mic = h('button', { class: 'composer-btn mic', type: 'button', 'aria-label': '語音輸入', title: '語音輸入（按一下開始說，再按一下停止）' }, '🎤');
+  const micHint = h('span', { class: 'mic-hint', 'aria-live': 'polite' });
+  const send = h('button', { class: 'composer-btn send', type: 'button', 'aria-label': '送出', title: '送出' }, '↑');
+  const modeNote = h('span', { class: 'mode-note' });
+  const title = h('div', { class: 'chat-title' }, '新對話');
+  const histBtn = h('button', { class: 'btn small', type: 'button', 'aria-expanded': 'false', title: '以前的對話' }, '🕘 對話紀錄');
+  const newBtn = h('button', { class: 'btn small', type: 'button', title: '開始一段新對話' }, '＋ 新對話');
+  const histList = h('div', { class: 'hist-list' });
+  const drawer = h('aside', { class: 'chat-history', hidden: true, 'aria-label': '對話紀錄' },
+    h('div', { class: 'hist-head' }, h('strong', {}, '對話紀錄'), h('span', { class: 'muted small' }, '只存在這台裝置'),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': '關閉對話紀錄', onclick: () => toggleDrawer(false) }, '✕')),
+    histList);
 
-  const empty = h('div', { class: 'chat-empty' },
-    h('div', { style: 'font-size:34px' }, '🧠'),
-    h('p', {}, '問我任何你記過的東西，我會從筆記庫找答案，並附上來源筆記。'),
-    h('div', { class: 'chips' }, SUGGEST.map((q) => h('button', { class: 'chip', type: 'button', onclick: () => ask(q) }, q))));
-  log.append(empty);
+  const composer = h('div', { class: 'composer' },
+    input,
+    h('div', { class: 'composer-row' }, mic, micHint, modeNote, h('span', { class: 'grow' }), send));
 
-  root.append(h('div', { class: 'chat' }, log, modeNote, h('div', { class: 'chat-input' }, input, send)));
+  root.append(h('div', { class: 'chat' },
+    h('div', { class: 'chat-top' }, histBtn, title, newBtn),
+    drawer, log, composer));
 
   const refreshMode = () => {
-    modeNote.textContent = aiEnabled()
-      ? `AI 模式：先搜尋你的筆記，再請 ${aiName()} 整理答案。`
-      : '搜尋模式：列出最相關的筆記段落。到「設定」加上 Claude 或 Gemini 的 API 金鑰，就能讓 AI 整理成答案。';
+    modeNote.textContent = aiEnabled() ? `${aiName()} 會根據你的筆記回答` : '搜尋模式：列出相關筆記段落';
+    modeNote.title = aiEnabled()
+      ? `先搜尋你的筆記，再請 ${aiName()} 整理答案，可以接著追問。`
+      : '到「設定」加上 Claude 或 Gemini 的 API 金鑰，就能讓 AI 整理成答案、可以追問。';
   };
   refreshMode();
   root.addEventListener('view-shown', refreshMode);
 
-  const autosize = () => { input.style.height = 'auto'; input.style.height = Math.min(160, input.scrollHeight) + 'px'; };
+  // ---- 輸入框 ----
+  const autosize = () => { input.style.height = 'auto'; input.style.height = Math.min(200, input.scrollHeight) + 'px'; };
+  // 手機、平板：Enter 換行，按 ↑ 送出；電腦：Enter 送出，Shift+Enter 換行
+  const touch = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   input.addEventListener('input', autosize);
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(input.value); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) { e.preventDefault(); ask(input.value); }
   });
-  send.addEventListener('click', () => ask(input.value));
+  send.addEventListener('click', () => (busy ? controller?.abort() : ask(input.value)));
 
-  function scroll() { log.scrollTop = log.scrollHeight; }
+  // ---- 語音輸入 ----
+  let base = '';
+  const dictation = createDictation({
+    lang: 'zh-TW',
+    onText: (fin, interim) => { input.value = base + fin + interim; autosize(); },
+    onState: (on) => {
+      mic.classList.toggle('on', on);
+      mic.setAttribute('aria-label', on ? '停止語音輸入' : '語音輸入');
+      micHint.textContent = on ? '聆聽中…說完再按一次 🎤' : '';
+      if (!on) input.focus?.();
+    },
+    onError: (msg) => { micHint.textContent = ''; toast(msg, 8000); },
+  });
+  if (!speechSupported()) { mic.classList.add('unsupported'); mic.title = UNSUPPORTED_MSG; }
+  mic.addEventListener('click', () => {
+    if (!speechSupported()) { toast(UNSUPPORTED_MSG, 8000); return; }
+    if (dictation.listening) { dictation.stop(); return; }
+    base = input.value && !/\s$/.test(input.value) ? `${input.value} ` : input.value;
+    dictation.start();
+  });
+
+  // ---- 對話紀錄 ----
+  function toggleDrawer(open = drawer.hidden) {
+    drawer.hidden = !open;
+    histBtn.setAttribute('aria-expanded', String(open));
+    if (open) renderHistory();
+  }
+  histBtn.addEventListener('click', () => toggleDrawer());
+  newBtn.addEventListener('click', () => { if (busy) controller?.abort(); startChat(newChat()); input.focus?.(); });
+
+  function renderHistory() {
+    const chats = loadChats();
+    if (!chats.length) { histList.replaceChildren(h('p', { class: 'muted small' }, '還沒有對話紀錄。')); return; }
+    histList.replaceChildren(
+      ...chats.map((c) => h('div', { class: `hist-item${c.id === chat.id ? ' current' : ''}` },
+        h('button', { type: 'button', class: 'hist-open', onclick: () => { if (busy) controller?.abort(); startChat(c); toggleDrawer(false); } },
+          h('span', { class: 't' }, c.title || '（沒有標題）'), h('span', { class: 'd' }, `${when(c.updated)} · ${c.messages.filter((m) => m.role === 'user').length} 問`)),
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': `刪除「${c.title}」`, title: '刪除這段對話', onclick: () => {
+          if (!confirm(`刪除對話「${c.title}」？`)) return;
+          saveChats(loadChats().filter((x) => x.id !== c.id));
+          if (c.id === chat.id) startChat(newChat());
+          renderHistory();
+        } }, '🗑'))),
+      h('button', { type: 'button', class: 'btn small danger', onclick: () => {
+        if (!confirm('刪除這台裝置上的全部對話紀錄？')) return;
+        saveChats([]); startChat(newChat()); renderHistory();
+      } }, '全部刪除'));
+  }
+
+  function persist() {
+    chat.updated = Date.now();
+    chat.title ||= (chat.messages.find((m) => m.role === 'user')?.text || '').replace(/\s+/g, ' ').slice(0, 30);
+    title.textContent = chat.title || '新對話';
+    saveChats([chat, ...loadChats().filter((c) => c.id !== chat.id)]);
+  }
+
+  function startChat(c) {
+    chat = c;
+    title.textContent = c.title || '新對話';
+    log.replaceChildren();
+    if (!c.messages.length) { log.append(emptyState()); return; }
+    c.messages.forEach((m, i) => {
+      if (m.role === 'user') log.append(userBubble(m.text));
+      else log.append(botMessage(m, c.messages[i - 1]?.text || '', i === c.messages.length - 1));
+    });
+    scroll(true);
+  }
+
+  function emptyState() {
+    return h('div', { class: 'chat-empty' },
+      h('div', { class: 'hello' }, '🧠'),
+      h('h2', {}, '今天想找什麼？'),
+      h('p', {}, '問任何你記過的東西，我會從筆記庫找答案、附上出處，也可以接著追問。'),
+      h('div', { class: 'chips' }, SUGGEST.map((q) => h('button', { class: 'chip', type: 'button', onclick: () => ask(q) }, q))));
+  }
+
+  const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+  function scroll(force = false) { if (force || nearBottom()) log.scrollTop = log.scrollHeight; }
+
+  // ---- 訊息 ----
+  function userBubble(text) { return h('div', { class: 'msg user' }, text); }
+
+  function botMessage(m, q, isLast) {
+    const box = h('div', { class: 'msg bot' });
+    const md = h('div', { class: 'md' });
+    box.append(md);
+    fillBot(box, md, m, q, isLast);
+    return box;
+  }
+
+  function fillBot(box, md, m, q, isLast) {
+    const hits = unpackHits(m.hits);
+    md.classList.remove('typing');
+    if (m.error) {
+      md.replaceChildren(h('p', { class: 'error' }, m.error));
+    } else if (m.mode === 'search') {
+      if (!hits.length) md.innerHTML = '<p>筆記裡找不到相關內容。可以換個關鍵字試試，例如用英文術語或較短的詞。</p>';
+      else md.innerHTML = `<p>在 ${new Set(hits.map((x) => x.doc.path)).size} 篇筆記裡找到 ${hits.length} 段相關內容，點下面的來源可以看全文：</p>`;
+    } else {
+      md.innerHTML = renderCited(m.text || '', hits.length);
+      wireCites(md, hits);
+      hydrate(md);
+    }
+    if (m.stopped) md.append(h('p', { class: 'muted small' }, '（已停止）'));
+    box.querySelectorAll('.sources, .msg-actions').forEach((x) => x.remove());
+    if (!m.error && (m.mode === 'search' ? hits.length : !m.stopped || m.text)) box.append(sourceList(hits, q, m.mode === 'search' ? null : usedRefs(m.text || '')));
+    const acts = h('div', { class: 'msg-actions' });
+    if (m.text) acts.append(h('button', { type: 'button', class: 'act', title: '複製回答', onclick: () => copy(m.text) }, '📋 複製'));
+    if (isLast) acts.append(h('button', { type: 'button', class: 'act retry', title: '重新回答這一題', onclick: () => retry() }, '↻ 重新回答'));
+    if (acts.childNodes.length) box.append(acts);
+  }
+
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); toast('已複製'); } catch { toast('這個瀏覽器不能自動複製，請長按文字自己選取。'); }
+  }
+
+  function retry() {
+    if (busy) return;
+    const last = chat.messages[chat.messages.length - 1];
+    if (last?.role !== 'assistant') return;
+    chat.messages.pop();
+    const q = chat.messages.pop()?.text;
+    log.lastElementChild?.remove(); log.lastElementChild?.remove();
+    if (q) ask(q);
+  }
+
+  function setBusy(on) {
+    busy = on;
+    send.classList.toggle('stop', on);
+    send.textContent = on ? '■' : '↑';
+    send.setAttribute('aria-label', on ? '停止回答' : '送出');
+    send.title = on ? '停止回答' : '送出';
+  }
 
   async function ask(q) {
-    q = q.trim();
+    q = String(q || '').trim();
     if (!q || busy) return;
     if (!vault.configured()) { toast('請先到「設定」連上 GitHub 筆記庫'); location.hash = '#settings'; return; }
-    busy = true; send.disabled = true;
-    empty.remove();
+    if (dictation.listening) dictation.stop();
+    setBusy(true);
+    log.querySelector('.chat-empty')?.remove();
+    log.querySelectorAll('.act.retry').forEach((b) => b.remove());
     input.value = ''; autosize();
-    log.append(h('div', { class: 'msg user' }, q));
-    const bubble = h('div', { class: 'msg bot' });
-    const mdBox = h('div', { class: 'md typing' }, '搜尋筆記中…');
-    bubble.append(mdBox);
-    log.append(bubble); scroll();
 
+    // 這一題之前的對話，給 AI 當上下文（只放 AI 正常回答過的）
+    const prior = [];
+    for (let i = 0; i + 1 < chat.messages.length; i++) {
+      const a = chat.messages[i]; const b = chat.messages[i + 1];
+      if (a.role === 'user' && b.role === 'assistant' && b.mode === 'ai' && !b.error && b.text) { prior.push({ role: 'user', content: a.text }, { role: 'assistant', content: b.text }); i++; }
+    }
+    const lastQuestion = [...chat.messages].reverse().find((m) => m.role === 'user')?.text || '';
+
+    chat.messages.push({ role: 'user', text: q });
+    log.append(userBubble(q));
+    const box = h('div', { class: 'msg bot' });
+    const md = h('div', { class: 'md typing' }, '搜尋筆記中…');
+    box.append(md);
+    log.append(box); scroll(true);
+    persist();
+
+    const m = { role: 'assistant', text: '', hits: [], mode: aiEnabled() ? 'ai' : 'search' };
+    controller = new AbortController();
+    const signal = controller.signal;
     try {
       await vault.load();
       // 追問時把上一題一起拿去搜尋，例如「那它的設定呢？」
@@ -64,39 +255,30 @@ export function mountChat(root) {
         const seen = new Set(hits.map((x) => x.doc.id));
         hits = hits.concat(more.filter((x) => !seen.has(x.doc.id))).slice(0, 8);
       }
-      lastQuestion = q;
+      m.hits = packHits(hits);
+      if (signal.aborted) throw new Error('aborted');
 
-      if (aiEnabled()) {
-        mdBox.textContent = '';
-        let acc = '';
-        const text = await answer({
-          question: q, hits, history,
-          onText: (t) => { acc += t; mdBox.innerHTML = renderCited(acc, hits.length); scroll(); },
+      if (m.mode === 'ai') {
+        md.textContent = '';
+        await answer({
+          question: q, hits, history: prior, signal,
+          onText: (t) => { m.text += t; md.innerHTML = renderCited(m.text, hits.length); scroll(); },
         });
-        mdBox.classList.remove('typing');
-        mdBox.innerHTML = renderCited(text, hits.length);
-        history.push({ role: 'user', content: q }, { role: 'assistant', content: text });
-        wireCites(mdBox, hits);
-        hydrate(mdBox);
-        bubble.append(sourceList(hits, q, usedRefs(text)));
-      } else {
-        mdBox.classList.remove('typing');
-        if (!hits.length) {
-          mdBox.innerHTML = '<p>筆記裡找不到相關內容。可以換個關鍵字試試，例如用英文術語或較短的詞。</p>';
-        } else {
-          const files = new Set(hits.map((x) => x.doc.path)).size;
-          mdBox.innerHTML = `<p>在 ${files} 篇筆記裡找到 ${hits.length} 段相關內容，點下面的來源可以看全文：</p>`;
-          bubble.append(sourceList(hits, q));
-        }
       }
     } catch (e) {
-      mdBox.classList.remove('typing');
-      mdBox.innerHTML = '';
-      mdBox.append(h('p', { class: 'error' }, e.message));
+      if (signal.aborted) m.stopped = true;
+      else m.error = e.message || String(e);
     } finally {
-      busy = false; send.disabled = false; scroll();
+      chat.messages.push(m);
+      fillBot(box, md, m, q, true);
+      persist();
+      controller = null;
+      setBusy(false);
+      scroll();
     }
   }
+
+  startChat(chat);
 }
 
 /** 把回答裡的 [1]、[2] 變成可點的出處 */

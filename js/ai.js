@@ -72,18 +72,18 @@ const ANSWER_SYSTEM = `你是使用者的「第二大腦」助理，幫他從自
  * 用筆記段落回答問題（串流）。
  * hits：[{ doc: {path, heading, text} }]，history：[{role, content}]（純文字）
  */
-export async function answer({ question, hits, history = [], onText }) {
+export async function answer({ question, hits, history = [], onText, signal }) {
   const notes = hits.map((h, i) => `<note n="${i + 1}" path="${escapeAttr(h.doc.path)}"${h.doc.heading ? ` section="${escapeAttr(h.doc.heading)}"` : ''}${sourceSite(h.doc.source) ? ` website="${escapeAttr(sourceSite(h.doc.source).site)}"` : ''}>\n${h.doc.text}\n</note>`).join('\n');
   const messages = [
     ...history.slice(-6),
     { role: 'user', content: `<notes>\n${notes || '（沒有找到相關段落）'}\n</notes>\n\n問題：${question}` },
   ];
   if (providerOf() === 'gemini') {
-    return gemini().stream({ system: ANSWER_SYSTEM, turns: messages.map((m) => ({ role: m.role, text: String(m.content) })) }, onText);
+    return gemini().stream({ system: ANSWER_SYSTEM, turns: messages.map((m) => ({ role: m.role, text: String(m.content) })) }, onText, signal);
   }
   const { c, model } = await client();
   try {
-    const stream = c.beta.messages.stream({ ...baseParams(model), max_tokens: 8000, system: ANSWER_SYSTEM, messages });
+    const stream = c.beta.messages.stream({ ...baseParams(model), max_tokens: 8000, system: ANSWER_SYSTEM, messages }, { signal });
     stream.on('text', (t) => onText?.(t));
     const final = await stream.finalMessage();
     return textOf(final);

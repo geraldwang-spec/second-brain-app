@@ -54,13 +54,29 @@ textarea { resize: vertical; min-height: 90px; line-height: 1.5; }
 .ok { color: var(--ok); }
 
 /* 對話 */
-.chat { display: flex; flex-direction: column; height: 100%; max-width: 860px; margin: 0 auto; }
-.chat-log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
-.msg { max-width: 92%; padding: 12px 14px; border-radius: 14px; line-height: 1.6; overflow-wrap: anywhere; }
-.msg.user { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; white-space: pre-wrap; }
-.msg.bot { align-self: flex-start; background: var(--panel); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+.chat { display: flex; flex-direction: column; height: 100%; max-width: 860px; margin: 0 auto; position: relative; }
+.chat-top { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.chat-title { flex: 1; min-width: 0; text-align: center; font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-history { position: absolute; z-index: 5; top: 51px; left: 8px; width: min(340px, calc(100% - 16px)); max-height: 70%; overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0,0,0,.12); padding: 8px; }
+.chat-history[hidden] { display: none; }
+.hist-head { display: flex; align-items: center; gap: 8px; padding: 2px 4px 6px; }
+.hist-head .muted { flex: 1; }
+.hist-list { display: flex; flex-direction: column; gap: 2px; }
+.hist-list > .btn { margin-top: 8px; align-self: flex-start; }
+.hist-item { display: flex; align-items: center; border-radius: 8px; }
+.hist-item:hover, .hist-item.current { background: var(--accent-weak); }
+.hist-open { flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; cursor: pointer; padding: 8px; color: var(--text); font: inherit; }
+.hist-open .t { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+.hist-open .d { display: block; font-size: 12px; color: var(--muted); }
+.chat-log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 18px; }
+.msg { max-width: 92%; line-height: 1.7; overflow-wrap: anywhere; }
+.msg.user { align-self: flex-end; background: var(--accent-weak); color: var(--text); padding: 10px 14px; border-radius: 18px; border-bottom-right-radius: 6px; white-space: pre-wrap; }
+.msg.bot { align-self: stretch; max-width: 100%; padding: 2px 4px; }
 .msg.bot .md > :first-child { margin-top: 0; }
 .msg.bot .md h3 { font-size: 15px; margin: 12px 0 4px; }
+.msg-actions { display: flex; gap: 4px; margin-top: 6px; }
+.act { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 13px; padding: 4px 8px; border-radius: 8px; min-height: 32px; }
+.act:hover { background: var(--accent-weak); color: var(--text); }
 .sources { margin-top: 10px; border-top: 1px dashed var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 .sources .label { font-size: 12px; color: var(--muted); }
 .src { display: flex; gap: 8px; align-items: flex-start; text-align: left; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; cursor: pointer; font-size: 13px; }
@@ -68,11 +84,26 @@ textarea { resize: vertical; min-height: 90px; line-height: 1.5; }
 .src .p { font-weight: 600; word-break: break-all; }
 .src .s { color: var(--muted); display: block; margin-top: 2px; }
 .cite { color: var(--accent); cursor: pointer; font-weight: 600; text-decoration: none; }
-.chat-input { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); background: var(--panel); align-items: flex-end; }
-.chat-input textarea { min-height: 44px; max-height: 160px; resize: none; }
+.composer { margin: 4px 12px 12px; border: 1px solid var(--border); border-radius: 20px; background: var(--panel); padding: 8px 8px 6px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.05); }
+.composer:focus-within { border-color: var(--accent); }
+.composer textarea { width: 100%; border: 0; outline: 0; resize: none; background: transparent; padding: 6px 0; min-height: 28px; max-height: 200px; font: inherit; font-size: 16px; line-height: 1.5; color: var(--text); box-shadow: none; }
+.composer-row { display: flex; align-items: center; gap: 6px; }
+.composer-row .grow { flex: 1; }
+.mode-note { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.mic-hint { font-size: 12px; color: var(--danger); white-space: nowrap; }
+.mic-hint:empty { display: none; }
+.mic-hint:not(:empty) + .mode-note { display: none; }
+.composer-btn { width: 40px; height: 40px; flex-shrink: 0; border-radius: 50%; border: 1px solid var(--border); background: var(--panel); cursor: pointer; font-size: 18px; display: grid; place-items: center; }
+.composer-btn.mic.on { background: var(--danger); border-color: var(--danger); animation: pulse 1.2s ease-in-out infinite; }
+.composer-btn.mic.unsupported { opacity: .45; }
+.composer-btn.send { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.composer-btn.send.stop { background: var(--text); border-color: var(--text); font-size: 14px; }
+@keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(201,42,42,.45); } 50% { box-shadow: 0 0 0 8px rgba(201,42,42,0); } }
 .chat-empty { margin: auto; text-align: center; color: var(--muted); padding: 20px; }
+.chat-empty .hello { font-size: 40px; }
+.chat-empty h2 { color: var(--text); font-size: 24px; margin: 6px 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
-.chip { border: 1px solid var(--border); background: var(--panel); border-radius: 999px; padding: 8px 14px; cursor: pointer; font-size: 14px; }
+.chip { border: 1px solid var(--border); background: var(--panel); border-radius: 999px; padding: 8px 14px; cursor: pointer; font-size: 14px; color: var(--text); }
 .typing::after { content: '▍'; animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 
