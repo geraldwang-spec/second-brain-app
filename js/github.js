@@ -58,9 +58,35 @@ export class GitHub {
 
   /** 檢查 token 能否讀寫這個 repo */
   async checkAccess() {
-    const info = await this.req('GET', '');
+    let info;
+    try {
+      info = await this.req('GET', '');
+    } catch (e) {
+      if (e.status === 404) throw new GitHubError(404, await this.explainNotFound());
+      throw e;
+    }
     if (!this.branch) this.branch = info.default_branch;
+    try {
+      await this.req('GET', `/branches/${encodeURIComponent(this.branch)}`);
+    } catch (e) {
+      if (e.status === 404) throw new GitHubError(404, `repo 找到了，但沒有「${this.branch}」這個分支。預設分支是「${info.default_branch}」，請把「分支」改成它。`);
+      throw e;
+    }
     return { private: info.private, defaultBranch: info.default_branch, canPush: !!info.permissions?.push };
+  }
+
+  /** GitHub 對「token 沒有權限看的私有 repo」也回 404，這裡分辨是哪一種情況 */
+  async explainNotFound() {
+    const name = `${this.owner}/${this.repo}`;
+    let me;
+    try { me = await this.req('GET', `${API}/user`); } catch (e) {
+      if (e.status === 401) return 'GitHub token 無效或已過期，請重新產生後貼上。';
+      return `找不到 ${name}，而且無法確認 token 屬於哪個帳號（${e.message}）。`;
+    }
+    if (me.login.toLowerCase() !== this.owner.toLowerCase()) {
+      return `這個 token 屬於「${me.login}」，不是「${this.owner}」。請確認「GitHub 帳號」欄位，或用 ${this.owner} 帳號產生 token。`;
+    }
+    return `token 有效（帳號 ${me.login}），但它沒有被允許存取 ${name}。請到 GitHub 編輯這個 token：Repository access 選「Only select repositories」並勾選 ${this.repo}；Repository permissions 的 Contents 設成「Read and write」，然後按 Update。改完不用換 token，直接回來再按一次「儲存並測試連線」。`;
   }
 
   /** 回傳所有檔案 [{path, sha, size}] */
