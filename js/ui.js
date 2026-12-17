@@ -46,7 +46,30 @@ function findPathByName(name) {
   return f?.path;
 }
 
-const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', heic: 'image/heic' };
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', heic: 'image/heic', heif: 'image/heif', avif: 'image/avif', bmp: 'image/bmp' };
+const extOf = (p) => (p.split('.').pop() || '').toLowerCase();
+export const isImagePath = (p) => !!MIME[extOf(p)];
+
+/** 原圖只從私有 repo 下載一次，之後重複使用同一個網址（以檔案的 sha 為準，檔案換了就重抓） */
+const imageCache = new Map();
+async function imageBlob(path) {
+  const sha = vault.files.find((f) => f.path === path)?.sha || path;
+  if (!imageCache.has(sha)) {
+    const p = vault.readBytes(path).then((bytes) => {
+      const blob = new Blob([bytes], { type: MIME[extOf(path)] || 'application/octet-stream' });
+      return { blob, url: URL.createObjectURL(blob) };
+    });
+    imageCache.set(sha, p);
+    p.catch(() => imageCache.delete(sha));
+  }
+  return imageCache.get(sha);
+}
+
+function fmtSize(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
 
 /** 讓 Markdown 容器裡的 [[連結]] 可點、圖片附件載入 */
 export function hydrate(container) {
@@ -57,19 +80,135 @@ export function hydrate(container) {
   }));
   container.querySelectorAll('[data-embed]').forEach(async (el) => {
     const name = el.dataset.embed;
-    const ext = name.split('.').pop().toLowerCase();
     const path = findPathByName(name) || vault.files.find((f) => f.path.endsWith('/' + name))?.path;
     if (!path) return;
-    if (MIME[ext] && ext !== 'heic') {
+    if (isImagePath(path)) {
+      const open = () => openImage(path);
       try {
-        const bytes = await vault.readBytes(path);
-        const url = URL.createObjectURL(new Blob([bytes], { type: MIME[ext] }));
-        el.replaceWith(h('img', { src: url, alt: name, loading: 'lazy' }));
+        const { url } = await imageBlob(path);
+        const img = h('img', { src: url, alt: name, loading: 'lazy', class: 'zoomable', title: '點一下看原圖', role: 'button', tabindex: '0',
+          onclick: open, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } });
+        // 瀏覽器不支援的格式（例如電腦上的 HEIC）就改成連結，點了一樣可以下載原檔
+        img.addEventListener('error', () => img.replaceWith(h('a', { href: '#', class: 'embed-link', onclick: (e) => { e.preventDefault(); open(); } }, `🖼️ ${name}（這個瀏覽器顯示不了，點這裡下載原圖）`)));
+        el.replaceWith(h('figure', { class: 'img-wrap' }, img, h('figcaption', {}, '點圖片看原圖，可以放大')));
       } catch { /* 留著佔位文字 */ }
     } else {
       el.replaceWith(h('a', { href: vault.webUrl(path), target: '_blank', rel: 'noopener' }, `📎 ${name}`));
     }
   });
+}
+
+/** 全螢幕看原圖：可以放大、拖曳、雙擊切換「符合畫面 / 原始大小」、下載原檔 */
+let viewer = null;
+function buildViewer() {
+  const name = h('div', { class: 'iv-name' });
+  const info = h('div', { class: 'iv-info' });
+  const img = h('img', { alt: '', draggable: 'false' });
+  const stage = h('div', { class: 'iv-stage' }, img);
+  const pct = h('span', { class: 'iv-pct' }, '');
+  const dl = h('a', { class: 'btn small', download: '' }, '⬇ 下載原檔');
+  const dlg = h('dialog', { class: 'img-viewer', id: 'img-viewer', 'aria-label': '看原圖' },
+    h('header', {},
+      h('div', { class: 'iv-title' }, name, info),
+      h('div', { class: 'iv-tools' },
+        h('button', { type: 'button', class: 'btn small', 'aria-label': '縮小', onclick: () => zoomBy(1 / 1.25) }, '－'),
+        pct,
+        h('button', { type: 'button', class: 'btn small', 'aria-label': '放大', onclick: () => zoomBy(1.25) }, '＋'),
+        h('button', { type: 'button', class: 'btn small', onclick: () => setScale(fit()) }, '符合畫面'),
+        h('button', { type: 'button', class: 'btn small', onclick: () => setScale(1) }, '原始大小'),
+        dl,
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': '關閉', onclick: () => dlg.close() }, '✕'))),
+    stage);
+  document.body.append(dlg);
+
+  let scale = 1;
+  const natW = () => img.naturalWidth || 1;
+  const natH = () => img.naturalHeight || 1;
+  const fit = () => Math.min(1, (stage.clientWidth - 16) / natW(), (stage.clientHeight - 16) / natH()) || 1;
+  const clamp = (s) => Math.max(Math.min(fit(), 1) / 2, Math.min(8, s));
+
+  function setScale(s, cx = stage.clientWidth / 2, cy = stage.clientHeight / 2) {
+    const old = scale;
+    scale = clamp(s);
+    // 以手指或滑鼠的位置為中心縮放，畫面不會亂跳
+    const px = (stage.scrollLeft + cx - img.offsetLeft) / old;
+    const py = (stage.scrollTop + cy - img.offsetTop) / old;
+    img.style.width = `${Math.round(natW() * scale)}px`;
+    img.style.height = `${Math.round(natH() * scale)}px`;
+    stage.classList.toggle('big', natW() * scale > stage.clientWidth || natH() * scale > stage.clientHeight);
+    stage.scrollLeft = px * scale + img.offsetLeft - cx;
+    stage.scrollTop = py * scale + img.offsetTop - cy;
+    pct.textContent = `${Math.round(scale * 100)}%`;
+  }
+  function zoomBy(f, cx, cy) { setScale(scale * f, cx, cy); }
+  const local = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+
+  // 電腦：滾輪縮放；手機平板：兩指縮放、一指拖曳；雙擊或雙點切換
+  stage.addEventListener('wheel', (e) => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, ...local(e)); }, { passive: false });
+  const pts = new Map();
+  let pinch = null; let lastTap = 0;
+  stage.addEventListener('pointerdown', (e) => {
+    stage.setPointerCapture?.(e.pointerId);
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), s: scale };
+    } else if (pts.size === 1) {
+      const now = Date.now();
+      if (now - lastTap < 300) { const [x, y] = local(e); setScale(Math.abs(scale - fit()) < 0.01 ? 1 : fit(), x, y); lastTap = 0; } else lastTap = now;
+    }
+  });
+  stage.addEventListener('pointermove', (e) => {
+    const prev = pts.get(e.pointerId);
+    if (!prev) return;
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 2 && pinch) {
+      const [a, b] = [...pts.values()];
+      const r = stage.getBoundingClientRect();
+      setScale(pinch.s * Math.hypot(a[0] - b[0], a[1] - b[1]) / pinch.d, (a[0] + b[0]) / 2 - r.left, (a[1] + b[1]) / 2 - r.top);
+    } else if (pts.size === 1) {
+      stage.scrollLeft -= e.clientX - prev[0];
+      stage.scrollTop -= e.clientY - prev[1];
+    }
+  });
+  const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
+  stage.addEventListener('pointerup', up);
+  stage.addEventListener('pointercancel', up);
+  dlg.addEventListener('keydown', (e) => {
+    if (e.key === '+' || e.key === '=') zoomBy(1.25);
+    else if (e.key === '-') zoomBy(1 / 1.25);
+    else if (e.key === '0') setScale(fit());
+  });
+
+  return {
+    dlg,
+    async show(path) {
+      const file = path.split('/').pop();
+      name.textContent = file;
+      info.textContent = '讀取原圖中…';
+      img.removeAttribute('src'); img.style.width = ''; img.style.height = '';
+      dl.removeAttribute('href'); dl.setAttribute('download', file);
+      if (!dlg.open) dlg.showModal();
+      try {
+        const { blob, url } = await imageBlob(path);
+        dl.href = url;
+        img.onload = () => {
+          info.textContent = `${img.naturalWidth} × ${img.naturalHeight} 像素 · ${fmtSize(blob.size)}（原圖）`;
+          scale = 1; setScale(fit());
+        };
+        img.onerror = () => { info.textContent = `${fmtSize(blob.size)} · 這個瀏覽器顯示不了這種格式，可以按「下載原檔」用別的程式打開`; };
+        img.src = url;
+      } catch (e) {
+        info.textContent = `讀不到原圖：${e.message}`;
+      }
+    },
+  };
+}
+
+/** 打開原圖檢視（書庫裡的圖片檔、筆記裡的圖片都用這個） */
+export function openImage(path) {
+  if (!viewer) viewer = buildViewer();
+  return viewer.show(path);
 }
 
 /** 打開筆記檢視視窗，highlight 是要標示的段落文字 */

@@ -1,7 +1,7 @@
 // 書庫：把筆記庫當成圖書館。類別就是資料夾（00_Inbox、10_Projects…），
 // 點進類別會像檔案總管一樣列出子類別和筆記；可以切換「圖示」或「詳細資料」，也可以改用標籤分類。
 // 類別可以新增、改名、刪除；刪除時裡面的筆記移到收件匣，不會被刪掉。
-import { h, openNote, toast } from './ui.js';
+import { h, openNote, openImage, isImagePath, toast } from './ui.js';
 import { vault } from './vault.js';
 import { NOTE_TYPES, parseFrontmatter, splitNoteName, firstSummary, sourceSite } from './notes.js';
 import { INBOX, LABELS_FILE, folderPaths, visibleFile, isBuiltIn, planCreate, planRename, planDelete } from './categories.js';
@@ -71,7 +71,11 @@ export function mountLibrary(root) {
 
   const byNewest = (a, b) => (b.date || '').localeCompare(a.date || '') || a.title.localeCompare(b.title, 'zh-Hant');
 
-  function openItem(n) { n.note ? openNote(n.path) : window.open(vault.webUrl(n.path), '_blank', 'noopener'); }
+  function openItem(n) {
+    if (n.note) openNote(n.path);
+    else if (isImagePath(n.path)) openImage(n.path);
+    else window.open(vault.webUrl(n.path), '_blank', 'noopener');
+  }
 
   function fileRow(n, showFolder = false) {
     const site = sourceSite(n.source);

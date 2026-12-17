@@ -105,6 +105,25 @@ textarea { resize: vertical; min-height: 90px; line-height: 1.5; }
 .note-dialog article { padding: 8px 18px 22px; overflow: auto; }
 .md { line-height: 1.7; overflow-wrap: anywhere; }
 .md img { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--border); }
+.md .img-wrap { margin: 8px 0; }
+.md .img-wrap figcaption { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.md img.zoomable { cursor: zoom-in; }
+
+/* 看原圖 */
+.img-viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #0b0b0d; color: #eee; }
+.img-viewer[open] { display: flex; flex-direction: column; }
+.img-viewer::backdrop { background: #000; }
+.img-viewer header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); background: #16161a; border-bottom: 1px solid #2a2a30; }
+.img-viewer .iv-title { min-width: 0; flex: 1 1 200px; }
+.img-viewer .iv-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.img-viewer .iv-info { font-size: 12px; color: #aaa; }
+.img-viewer .iv-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.img-viewer .iv-tools .btn, .img-viewer .iv-tools .icon-btn { color: #eee; background: #24242a; border-color: #34343c; min-height: 36px; }
+.img-viewer .iv-pct { min-width: 44px; text-align: center; font-size: 13px; color: #ccc; }
+.img-viewer .iv-stage { position: relative; flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; touch-action: none; cursor: grab; overscroll-behavior: contain; }
+.img-viewer .iv-stage.big { place-items: start; }
+.img-viewer .iv-stage:active { cursor: grabbing; }
+.img-viewer .iv-stage img { display: block; max-width: none; user-select: none; -webkit-user-drag: none; margin: 8px; }
 .md pre { background: var(--bg); padding: 10px; border-radius: 8px; overflow-x: auto; }
 .md code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .92em; }
 .md blockquote { margin: 8px 0; padding: 6px 12px; border-left: 4px solid var(--accent); background: var(--accent-weak); border-radius: 0 8px 8px 0; }

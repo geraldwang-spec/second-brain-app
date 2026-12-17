@@ -223,7 +223,9 @@ async function draftFromFile(file, opts) {
   const attachments = [{ path: attPath, bytes }];
 
   if (IMAGE.test(file.type)) {
-    const meta = await aiMeta({ ...opts }, { imageBase64: bytesToBase64(bytes), imageType: file.type, hint: `檔名：${name}` });
+    // 給 AI 看的是縮小的複本（手機照片常超過 AI 的大小上限）；存進 repo 的永遠是原圖
+    const forAi = await shrinkForAi(file, bytes);
+    const meta = await aiMeta({ ...opts }, { imageBase64: bytesToBase64(forAi.bytes), imageType: forAi.type, hint: `檔名：${name}` });
     let body = `## 圖片\n![[${attName}]]`;
     if (meta?.transcript) body += `\n\n## 圖片文字\n${meta.transcript}`;
     return finalize({ opts: { ...opts, type: opts.type === 'note' ? 'file' : opts.type }, meta: meta && { ...meta, type: meta.type === 'note' ? 'file' : meta.type }, defaultTitle: base, body, attachments });
@@ -240,6 +242,23 @@ async function draftFromFile(file, opts) {
 
   const body = `## 檔案\n![[${attName}]]\n\n（原始檔案：${name}）`;
   return finalize({ opts: { ...opts, type: opts.type === 'note' ? 'file' : opts.type }, meta: null, defaultTitle: base, body, attachments });
+}
+
+/** 大於 1.5 MB 的照片，縮成長邊 2000 像素的 JPEG 給 AI 看；做不到就用原圖 */
+async function shrinkForAi(file, bytes) {
+  const keep = { bytes, type: file.type };
+  if (bytes.length <= 1.5 * 1024 * 1024 || typeof createImageBitmap !== 'function') return keep;
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+    if (!blob || blob.type !== 'image/jpeg') return keep;
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), type: 'image/jpeg' };
+  } catch { return keep; }
 }
 
 let pdfjs = null;
