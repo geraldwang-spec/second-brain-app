@@ -1,0 +1,71 @@
+// 設定：GitHub 筆記庫與 Claude API 金鑰。全部只存在這台裝置。
+import { h, toast } from './ui.js';
+import { loadSettings, saveSettings, clearSettings, cacheClear } from './store.js';
+import { GitHub } from './github.js';
+import { vault } from './vault.js';
+import { MODELS } from './ai.js';
+
+export function mountSettings(root) {
+  root.classList.add('pad');
+  const s = loadSettings();
+  const owner = h('input', { type: 'text', value: s.owner, placeholder: '例如 geraldwang-spec', autocomplete: 'off', autocapitalize: 'off' });
+  const repo = h('input', { type: 'text', value: s.repo, autocomplete: 'off', autocapitalize: 'off' });
+  const branch = h('input', { type: 'text', value: s.branch, autocomplete: 'off', autocapitalize: 'off' });
+  const token = h('input', { type: 'password', value: s.token, placeholder: 'github_pat_…', autocomplete: 'off' });
+  const key = h('input', { type: 'password', value: s.anthropicKey, placeholder: 'sk-ant-…（選填）', autocomplete: 'off' });
+  const model = h('select', {}, MODELS.map((m) => h('option', { value: m.id, selected: m.id === s.model }, m.label)));
+  const result = h('p', { class: 'muted' });
+
+  const collect = () => ({ owner: owner.value.trim(), repo: repo.value.trim(), branch: branch.value.trim() || 'main', token: token.value.trim(), anthropicKey: key.value.trim(), model: model.value });
+
+  const saveBtn = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+    const n = collect();
+    saveSettings(n);
+    result.className = 'muted';
+    result.textContent = '測試連線中…';
+    try {
+      const info = await new GitHub(n).checkAccess();
+      if (!info.canPush) throw new Error('這個 token 只能讀、不能寫。請給它 Contents 的 Read and write 權限。');
+      await vault.load(true);
+      result.className = 'ok';
+      result.textContent = `連線成功：${n.owner}/${n.repo}（${info.private ? '私有' : '公開'}），共 ${vault.noteCount()} 篇筆記。`;
+      toast('設定已儲存');
+    } catch (e) {
+      result.className = 'error';
+      result.textContent = `已儲存，但連線失敗：${e.message}`;
+    }
+  } }, '儲存並測試連線');
+
+  root.append(
+    h('h2', {}, '設定'),
+    h('div', { class: 'card' },
+      h('h3', { style: 'margin-top:0' }, 'GitHub 筆記庫'),
+      h('div', { class: 'row' },
+        h('div', { class: 'field' }, h('label', {}, 'GitHub 帳號'), owner),
+        h('div', { class: 'field' }, h('label', {}, 'Repo'), repo),
+        h('div', { class: 'field', style: 'max-width:140px' }, h('label', {}, '分支'), branch)),
+      h('div', { class: 'field' }, h('label', {}, 'GitHub token（Fine-grained，只給 second-brain 的 Contents 讀寫權限）'), token),
+      h('details', {},
+        h('summary', { class: 'muted' }, '怎麼建立 token？'),
+        h('ol', { class: 'muted' },
+          h('li', {}, '到 GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token。'),
+          h('li', {}, 'Repository access 選「Only select repositories」，只選 second-brain。'),
+          h('li', {}, 'Permissions → Repository permissions → Contents 設成「Read and write」。'),
+          h('li', {}, '設定到期日，產生後把 token 貼到上面。每台裝置各貼一次。')))),
+    h('div', { class: 'card' },
+      h('h3', { style: 'margin-top:0' }, 'Claude（選填）'),
+      h('p', { class: 'muted' }, '加上 API 金鑰後，對話會由 Claude 整理成答案，上傳時也能自動產生摘要與標籤。沒有金鑰時，對話會改成列出最相關的筆記段落。API 用量會由 Anthropic 向你的帳戶收費。'),
+      h('div', { class: 'field' }, h('label', {}, 'Claude API 金鑰（在 platform.claude.com 建立）'), key),
+      h('div', { class: 'field' }, h('label', {}, '模型'), model)),
+    h('div', { class: 'row' }, saveBtn),
+    result,
+    h('div', { class: 'card', style: 'margin-top:20px' },
+      h('h3', { style: 'margin-top:0' }, '資料與安全'),
+      h('p', { class: 'muted' }, 'token 和金鑰只存在這台裝置的瀏覽器裡，網頁直接連到 GitHub 和 Anthropic，不經過其他伺服器。在公用電腦用完請按「清除這台裝置的設定」。'),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', type: 'button', onclick: async () => { await cacheClear(); await vault.load(true).catch(() => {}); toast('已重新讀取筆記庫'); } }, '重新讀取筆記庫'),
+        h('button', { class: 'btn', type: 'button', onclick: async () => {
+          if (!confirm('清除這台裝置上的 token、API 金鑰和筆記快取？筆記庫本身不受影響。')) return;
+          clearSettings(); await cacheClear(); localStorage.removeItem('sb.whiteboard.draft.v1'); location.reload();
+        } }, '清除這台裝置的設定'))));
+}

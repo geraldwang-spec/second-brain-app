@@ -1,0 +1,59 @@
+# 第二大腦網頁
+
+用手機、平板、電腦打開同一個網址，就能：
+
+- **上傳**：檔案（Markdown、文字、PDF、圖片）、拍照或直接貼文字，整理成 Obsidian 筆記存進私有筆記庫 `second-brain`。
+- **對話**：用問句找筆記，每個答案都列出出處（哪一篇筆記、哪一段），點出處可以直接打開原文。
+- **白板**：用手指、觸控筆或滑鼠手寫筆記，存成圖片和一篇筆記，之後可以再打開繼續寫。
+
+網址：<https://geraldwang-spec.github.io/second-brain-app/>
+
+## 第一次使用
+
+1. 在 GitHub 建一個 **Fine-grained token**：
+   Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token。
+   - Repository access：Only select repositories → 只選 `second-brain`
+   - Permissions → Repository permissions → **Contents：Read and write**
+   - 設定到期日
+2. 打開網頁的「設定」，GitHub 帳號填 `geraldwang-spec`，貼上 token，按「儲存並測試連線」。
+3. （選填）貼上 Claude API 金鑰（在 platform.claude.com 建立）。有金鑰時，對話會由 Claude 整理成答案，並把「筆記裡寫的」和「一般知識補充」分開；上傳時也能自動產生標題、三行摘要和標籤，白板可以把手寫轉成文字。API 用量由 Anthropic 向你的帳戶收費。沒有金鑰也能用：對話會列出最相關的筆記段落和出處。
+4. 手機或平板想要像 App 一樣打開：在瀏覽器選「加入主畫面」。
+
+每台裝置都要各自貼一次 token。
+
+## 隱私與安全
+
+- 這個 repo 是公開的，只放網頁程式碼，**不含任何筆記、token 或金鑰**。筆記都在私有的 `second-brain`。
+- token 和金鑰只存在你那台裝置的瀏覽器（localStorage），網頁直接連到 `api.github.com` 和 `api.anthropic.com`，不經過其他伺服器。
+- 網頁設了 Content Security Policy，只允許連到上面兩個網址，也只執行這個 repo 自己的程式。
+- 在公用電腦用完，到「設定」按「清除這台裝置的設定」。
+
+## 運作方式
+
+- 純靜態網頁，沒有後端、沒有建置步驟，GitHub Pages 直接提供。
+- 打開時用 GitHub API 讀取筆記庫的檔案清單，筆記內容依檔案的 sha 快取在瀏覽器（IndexedDB），之後只下載有變動的筆記。
+- 搜尋在瀏覽器裡做：依標題切段，用 BM25 排序，中文用單字加雙字切詞，標題、標籤與段落標題加權。
+- 存檔用 Git Data API，一次存檔就是一個 commit；如果 Obsidian 那邊剛好也推了東西，會自動重抓再試。
+- 新筆記放 `00_Inbox/`，檔名 `YYYY-MM-DD 標題.md`，帶 type/status/tags 屬性和三行摘要，相關筆記用 `[[連結]]`。
+- 白板存成 `_attachments/whiteboards/<id>.png`（給 Obsidian 看）和 `<id>.json`（給網頁再編輯），筆記嵌入那張圖。
+
+| 檔案 | 用途 |
+|---|---|
+| `index.html`、`css/app.css` | 版面，手機是底部選單，寬螢幕是左側選單，支援深色模式 |
+| `js/app.js` | 分頁切換、狀態列、離線快取註冊 |
+| `js/github.js` | GitHub API：讀檔、一次 commit 多個檔案 |
+| `js/vault.js` | 筆記庫快取與搜尋索引 |
+| `js/search.js` | 切段與 BM25 搜尋 |
+| `js/notes.js` | 筆記格式、屬性、檔名 |
+| `js/ai.js` | Claude API（回答、整理筆記、手寫轉文字） |
+| `js/chat.js`、`js/upload.js`、`js/whiteboard.js`、`js/settings.js` | 四個分頁 |
+| `sw.js`、`manifest.webmanifest` | 加入主畫面與離線開啟 |
+| `vendor/` | marked、DOMPurify、pdf.js、Anthropic SDK（授權見 `vendor/THIRD_PARTY_NOTICES.md`） |
+
+## 開發
+
+```
+npm test
+```
+
+在本機預覽：在這個資料夾執行 `python3 -m http.server`，打開 <http://localhost:8000>。

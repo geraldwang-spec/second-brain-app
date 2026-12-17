@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com https://api.anthropic.com; worker-src 'self' blob:; manifest-src 'self'; base-uri 'self'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#3b5bdb">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="第二大腦">
+  <title>第二大腦</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div class="app">
+    <nav class="nav" aria-label="主選單">
+      <div class="brand"><img src="icons/icon.svg" alt="" width="28" height="28"><span>第二大腦</span></div>
+      <a href="#chat" data-view="chat"><span class="ico" aria-hidden="true">💬</span><span>對話</span></a>
+      <a href="#upload" data-view="upload"><span class="ico" aria-hidden="true">⤴︎</span><span>上傳</span></a>
+      <a href="#board" data-view="board"><span class="ico" aria-hidden="true">✏︎</span><span>白板</span></a>
+      <a href="#settings" data-view="settings"><span class="ico" aria-hidden="true">⚙︎</span><span>設定</span></a>
+      <div class="vault-status" id="vault-status" role="status"></div>
+    </nav>
+    <main id="main">
+      <section id="view-chat" class="view" hidden></section>
+      <section id="view-upload" class="view" hidden></section>
+      <section id="view-board" class="view" hidden></section>
+      <section id="view-settings" class="view" hidden></section>
+    </main>
+  </div>
+  <dialog id="note-dialog" class="note-dialog">
+    <header>
+      <div class="note-path" id="note-path"></div>
+      <div class="note-actions">
+        <a id="note-github" target="_blank" rel="noopener">GitHub</a>
+        <a id="note-obsidian">Obsidian</a>
+        <button type="button" class="icon-btn" id="note-close" aria-label="關閉">✕</button>
+      </div>
+    </header>
+    <article id="note-body" class="md"></article>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
