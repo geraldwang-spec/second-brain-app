@@ -1,5 +1,5 @@
 // 離線快取網頁本身（不快取筆記內容與 API 回應）。改版時更新 VERSION。
-const VERSION = 'sb-v1';
+const VERSION = 'sb-v2';
 const ASSETS = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/ai.js', 'js/chat.js', 'js/github.js', 'js/notes.js', 'js/search.js', 'js/settings.js', 'js/store.js', 'js/ui.js', 'js/upload.js', 'js/vault.js', 'js/whiteboard.js',

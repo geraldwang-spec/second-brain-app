@@ -6,7 +6,13 @@ import { buildNote, noteFileName, safeTitle, timestamp, linkName } from './notes
 import { aiEnabled, organize } from './ai.js';
 import { bytesToBase64 } from './github.js';
 
-const COLORS = ['#1f2328', '#1c7ed6', '#e03131', '#2f9e44', '#f08c00', '#9c36b5'];
+// 黑底白板：預設白色筆，其餘顏色選在黑底上看得清楚的亮色
+const BOARD_BG = '#121417';
+const GRID_LINE = '#2a2f36';
+const COLORS = ['#f1f3f5', '#4dabf7', '#ff6b6b', '#69db7c', '#ffd43b', '#da77f2'];
+// 舊版白底用的深色筆，在黑底上改畫成白色
+const DARK_INK = new Set(['#1f2328', '#000', '#000000']);
+const ink = (c) => (DARK_INK.has(String(c).toLowerCase()) ? COLORS[0] : c);
 const DRAFT_KEY = 'sb.whiteboard.draft.v1';
 
 export function mountWhiteboard(root) {
@@ -62,12 +68,12 @@ export function mountWhiteboard(root) {
   const toWorld = (sx, sy) => [sx / st.view.s + st.view.x, sy / st.view.s + st.view.y];
 
   function drawBackground(c, w, hgt, view) {
-    c.fillStyle = '#ffffff';
+    c.fillStyle = BOARD_BG;
     c.fillRect(0, 0, w, hgt);
     if (st.bg === 'blank') return;
     const gap = 32 * view.s;
     if (gap < 6) return;
-    c.strokeStyle = '#e9ecef';
+    c.strokeStyle = GRID_LINE;
     c.lineWidth = 1;
     c.beginPath();
     const ox = (-view.x * view.s) % gap;
@@ -80,8 +86,9 @@ export function mountWhiteboard(root) {
   function drawItem(c, it, view) {
     const tx = (x) => (x - view.x) * view.s;
     const ty = (y) => (y - view.y) * view.s;
+    const color = ink(it.color);
     if (it.k === 't') {
-      c.fillStyle = it.color;
+      c.fillStyle = color;
       c.font = `${it.size * view.s}px -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif`;
       c.textBaseline = 'top';
       it.text.split('\n').forEach((ln, i) => c.fillText(ln, tx(it.x), ty(it.y) + i * it.size * 1.3 * view.s));
@@ -90,10 +97,10 @@ export function mountWhiteboard(root) {
     const pts = it.pts;
     c.save();
     c.lineCap = 'round'; c.lineJoin = 'round';
-    c.strokeStyle = it.color;
-    if (it.k === 'hl') { c.globalAlpha = 0.3; c.lineCap = 'butt'; }
+    c.strokeStyle = color;
+    if (it.k === 'hl') { c.globalAlpha = 0.4; c.lineCap = 'butt'; }
     if (pts.length === 1) {
-      c.fillStyle = it.color;
+      c.fillStyle = color;
       c.beginPath(); c.arc(tx(pts[0][0]), ty(pts[0][1]), (it.w * view.s) / 2, 0, Math.PI * 2); c.fill();
     } else if (it.pressure) {
       for (let i = 1; i < pts.length; i++) {
