@@ -2,7 +2,8 @@
 // 存檔時同時存 PNG（給 Obsidian 顯示）和 JSON（之後可以再打開編輯），並建立一篇白板筆記。
 import { h, toast } from './ui.js';
 import { vault } from './vault.js';
-import { buildNote, noteFileName, safeTitle, timestamp, linkName } from './notes.js';
+import { buildNote, safeTitle, today, linkName } from './notes.js';
+import { INBOX, LABELS_FILE, folderOptions, cleanCategoryName } from './categories.js';
 import { aiEnabled, organize } from './ai.js';
 import { bytesToBase64 } from './github.js';
 
@@ -14,6 +15,8 @@ const COLORS = ['#f1f3f5', '#4dabf7', '#ff6b6b', '#69db7c', '#ffd43b', '#da77f2'
 const DARK_INK = new Set(['#1f2328', '#000', '#000000']);
 const ink = (c) => (DARK_INK.has(String(c).toLowerCase()) ? COLORS[0] : c);
 const DRAFT_KEY = 'sb.whiteboard.draft.v1';
+const FOLDER_KEY = 'sb.whiteboard.folder';
+const WB_DIR = '_attachments/whiteboards';
 
 export function mountWhiteboard(root) {
   const st = {
@@ -364,43 +367,144 @@ export function mountWhiteboard(root) {
     } catch (e) { toast(`開不起來：${e.message}`, 5000); }
   });
 
+  /** 存檔視窗：選類別（含子類別）、設定檔名、要不要讓 AI 轉文字。按取消回傳 null */
+  async function askSaveOptions() {
+    let labels = {};
+    try { labels = JSON.parse(new TextDecoder().decode(await vault.readBytes(LABELS_FILE))).labels || {}; } catch { /* 沒改過顯示名稱 */ }
+    const oldNote = st.meta.notePath && vault.exists(st.meta.notePath) ? st.meta.notePath : '';
+    const curFolder = oldNote ? oldNote.slice(0, oldNote.lastIndexOf('/')) : (localStorage.getItem(FOLDER_KEY) || INBOX);
+    const title = st.meta.title?.trim();
+    const curBase = oldNote ? linkName(oldNote) : `${today()} ${safeTitle(title || '白板筆記')}`;
+
+    return new Promise((resolve) => {
+      const folder = h('select', { 'aria-label': '存到哪個類別' });
+      const fillFolders = (want) => {
+        const opts = folderOptions(vault.files, labels);
+        if (want && !opts.some((o) => o.value === want)) opts.push({ value: want, text: `${'\u3000'.repeat(want.split('/').length - 1)}└ 📁 ${want.split('/').pop()}（新）` });
+        folder.replaceChildren(...opts.map((o) => h('option', { value: o.value }, o.text)));
+        folder.value = opts.some((o) => o.value === want) ? want : INBOX;
+      };
+      fillFolders(curFolder);
+      const addSub = h('button', { type: 'button', class: 'btn small', onclick: () => {
+        const name = prompt(`在「${folder.value}」底下新增子類別，名稱是？`);
+        if (name == null) return;
+        try { fillFolders(`${folder.value}/${cleanCategoryName(name)}`); preview(); } catch (e) { err.textContent = e.message; }
+      } }, '＋ 新子類別');
+      const name = h('input', { type: 'text', value: curBase, 'aria-label': '檔名', autocomplete: 'off' });
+      const where = h('p', { class: 'muted small' });
+      const err = h('p', { class: 'error', role: 'alert' });
+      const ai = aiEnabled() ? h('input', { type: 'checkbox', id: 'wb-ai', checked: true }) : null;
+      const cleanBase = () => safeTitle(name.value.replace(/\.md$/i, ''));
+      function preview() {
+        err.textContent = '';
+        where.textContent = `會存成：${folder.value}/${cleanBase()}.md（白板圖片：${cleanBase()}.png）`;
+      }
+      folder.addEventListener('change', preview);
+      name.addEventListener('input', preview);
+      preview();
+
+      const done = (v) => { dlg.close(); dlg.remove(); resolve(v); };
+      const ok = h('button', { type: 'button', class: 'btn primary', onclick: () => {
+        const base = cleanBase();
+        if (!name.value.trim()) { err.textContent = '檔名不能是空的。'; return; }
+        if (/^[._]/.test(base)) { err.textContent = '檔名不能用「.」或「_」開頭，這種檔案會被藏起來。'; return; }
+        const notePath = `${folder.value}/${base}.md`;
+        const own = new Set([oldNote, `${WB_DIR}/${st.meta.id}.png`, `${WB_DIR}/${st.meta.id}.json`].filter(Boolean));
+        const taken = (p) => vault.exists(p) && !own.has(p);
+        const noteClash = taken(notePath);
+        const attClash = taken(`${WB_DIR}/${base}.png`) || taken(`${WB_DIR}/${base}.json`);
+        if (attClash && !noteClash) {
+          err.textContent = '已經有另一個白板用了這個檔名（在別的類別），請換一個檔名，例如在後面加上 2。';
+          return;
+        }
+        if (noteClash && !confirm(`「${notePath}」已經有同名的筆記了。\n要覆蓋嗎？覆蓋後原本那篇的內容會被這個白板取代。`)) return;
+        localStorage.setItem(FOLDER_KEY, folder.value);
+        done({ folder: folder.value, base, notePath, useAI: !!ai?.checked });
+      } }, '💾 存檔');
+
+      const dlg = h('dialog', { class: 'note-dialog save-dialog', 'aria-label': '存白板' },
+        h('header', {}, h('strong', {}, '存白板'), h('button', { type: 'button', class: 'icon-btn', 'aria-label': '關閉', onclick: () => done(null) }, '✕')),
+        h('div', { class: 'save-body' },
+          h('label', {}, '類別', h('div', { class: 'row' }, folder, addSub)),
+          h('label', {}, '檔名', h('div', { class: 'row' }, name, h('span', { class: 'muted' }, '.md'))),
+          where,
+          ai ? h('label', { class: 'check' }, ai, ' 讓 AI 把手寫內容轉成文字（對話查詢才找得到白板內容）') : null,
+          err,
+          h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onclick: () => done(null) }, '取消'), ok)));
+      dlg.addEventListener('cancel', (e) => { e.preventDefault(); done(null); });
+      document.body.append(dlg);
+      dlg.showModal();
+      name.focus?.();
+      // 游標放在日期後面，方便直接改標題
+      try { const at = /^\d{4}-\d{2}-\d{2} /.test(name.value) ? 11 : 0; name.setSelectionRange(at, name.value.length); } catch { /* 部分瀏覽器不支援 */ }
+    });
+  }
+
   async function save() {
     if (!vault.configured()) { toast('請先到「設定」連上 GitHub 筆記庫'); location.hash = '#settings'; return; }
     if (!st.items.length) { toast('白板是空的'); return; }
-    let title = st.meta.title?.trim();
-    if (!title) { title = prompt('白板標題', '白板筆記'); if (!title) return; st.meta.title = title; titleInput.value = title; }
-    const useAI = aiEnabled() && confirm('要讓 AI 把手寫內容轉成文字嗎？轉成文字後，對話查詢才找得到白板內容。');
+    await vault.load().catch(() => {});
+    const opt = await askSaveOptions();
+    if (!opt) return;
+    const { base, notePath, useAI } = opt;
+    if (!st.meta.title?.trim()) { st.meta.title = base.replace(/^\d{4}-\d{2}-\d{2} /, ''); titleInput.value = st.meta.title; }
+    const title = st.meta.title.trim();
     toast('存檔中…', 10000);
     try {
-      await vault.load().catch(() => {});
       const png = await exportPNG();
       const isNew = !st.meta.id;
-      if (isNew) st.meta.id = `${timestamp()} ${safeTitle(title)}`;
-      const dir = '_attachments/whiteboards';
-      const pngName = `${st.meta.id}.png`;
-      const jsonPath = `${dir}/${st.meta.id}.json`;
+      const oldId = st.meta.id;
+      const oldNote = st.meta.notePath && vault.exists(st.meta.notePath) ? st.meta.notePath : '';
+      const pngName = `${base}.png`;
       let transcript = '';
       if (useAI) {
         try { transcript = (await organize({ imageBase64: bytesToBase64(png), imageType: 'image/png', hint: `這是手寫白板「${title}」，請把內容轉成文字（標題、清單、箭頭關係用 Markdown 表示）。` })).transcript || ''; }
         catch (e) { toast(`AI 轉文字失敗：${e.message}`, 5000); }
       }
-      const files = [{ path: `${dir}/${pngName}`, content: png }];
-      if (isNew || !st.meta.notePath || !vault.exists(st.meta.notePath)) {
-        st.meta.notePath = `00_Inbox/${noteFileName(title)}`;
-        if (vault.exists(st.meta.notePath)) st.meta.notePath = st.meta.notePath.replace(/\.md$/, ` ${st.meta.id.slice(11, 17)}.md`);
-        const body = `## 白板\n![[${pngName}]]\n\n可以在網頁的「白板」頁打開「${st.meta.id}」繼續編輯。\n\n## 手寫內容文字\n${transcript || '（還沒轉成文字）'}`;
-        files.push({ path: st.meta.notePath, content: buildNote({ type: 'whiteboard', tags: ['白板'], summary: [], body }) });
-      } else if (transcript) {
-        const old = await vault.readText(st.meta.notePath);
-        const updated = /## 手寫內容文字\n/.test(old)
-          ? old.replace(/(## 手寫內容文字\n)[\s\S]*?(?=\n## |\s*$)/, `$1${transcript}\n`)
-          : `${old.trimEnd()}\n\n## 手寫內容文字\n${transcript}\n`;
-        files.push({ path: st.meta.notePath, content: updated });
+      const files = [{ path: `${WB_DIR}/${pngName}`, content: png }];
+      const moved = [];
+
+      // 筆記內容：舊白板就沿用原本的筆記（使用者可能自己加過字），把圖片和白板名稱換成新的
+      let md;
+      if (oldNote) {
+        md = await vault.readText(oldNote);
+        if (oldId && oldId !== base) md = md.split(`${oldId}.png`).join(pngName).split(`「${oldId}」`).join(`「${base}」`);
+        if (transcript) {
+          md = /## 手寫內容文字\n/.test(md)
+            ? md.replace(/(## 手寫內容文字\n)[\s\S]*?(?=\n## |\s*$)/, `$1${transcript}\n`)
+            : `${md.trimEnd()}\n\n## 手寫內容文字\n${transcript}\n`;
+        }
+      } else {
+        const body = `## 白板\n![[${pngName}]]\n\n可以在網頁的「白板」頁打開「${base}」繼續編輯。\n\n## 手寫內容文字\n${transcript || '（還沒轉成文字）'}`;
+        md = buildNote({ type: 'whiteboard', tags: ['白板'], summary: [], body });
       }
-      files.push({ path: jsonPath, content: JSON.stringify({ version: 1, id: st.meta.id, title, notePath: st.meta.notePath, bg: st.bg, items: st.items }) });
-      await vault.commit(files, `${isNew ? '新增' : '更新'}白板：${title}`);
+      files.push({ path: notePath, content: md });
+      files.push({ path: `${WB_DIR}/${base}.json`, content: JSON.stringify({ version: 1, id: base, title, notePath, bg: st.bg, items: st.items }) });
+
+      // 改了檔名或類別：刪掉舊位置的檔案，並更新其他筆記裡指向舊名稱的 [[連結]]
+      if (oldNote && oldNote !== notePath) moved.push({ path: oldNote, delete: true });
+      if (oldId && oldId !== base) {
+        for (const ext of ['png', 'json']) if (vault.exists(`${WB_DIR}/${oldId}.${ext}`)) moved.push({ path: `${WB_DIR}/${oldId}.${ext}`, delete: true });
+      }
+      if (oldNote && linkName(oldNote) !== base) {
+        const oldName = linkName(oldNote);
+        const oldFull = oldNote.replace(/\.md$/i, '');
+        const re = new RegExp(`\\[\\[(${esc(oldFull)}|${esc(oldName)})(?=[\\]|#])`, 'g');
+        const newFull = notePath.replace(/\.md$/i, '');
+        for (const [p, t] of vault.texts) {
+          if (p === oldNote || p === notePath || !re.test(t)) continue;
+          re.lastIndex = 0;
+          files.push({ path: p, content: t.replace(re, (_, m) => `[[${m === oldFull ? newFull : base}`) });
+        }
+      }
+
+      const msg = `${isNew ? '新增' : '更新'}白板：${title}${moved.length ? `（移到 ${notePath}）` : ''}`;
+      if (moved.length) await vault.restructure([...files, ...moved], msg);
+      else await vault.commit(files, msg);
+      st.meta.id = base;
+      st.meta.notePath = notePath;
       saveDraft();
-      toast(`已存進筆記庫：${linkName(st.meta.notePath)}`, 4000);
+      toast(`已存進筆記庫：${notePath.replace(/\.md$/, '')}`, 4000);
       refreshOpenList();
     } catch (e) { toast(`存檔失敗：${e.message}`, 6000); }
   }
@@ -411,6 +515,7 @@ export function mountWhiteboard(root) {
   root.addEventListener('view-shown', () => { resize(); refreshOpenList(); });
 }
 
+const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;

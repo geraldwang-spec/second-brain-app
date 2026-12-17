@@ -4,15 +4,8 @@
 import { h, openNote, openImage, isImagePath, toast } from './ui.js';
 import { vault } from './vault.js';
 import { NOTE_TYPES, parseFrontmatter, splitNoteName, firstSummary, sourceSite } from './notes.js';
-import { INBOX, LABELS_FILE, folderPaths, visibleFile, isBuiltIn, planCreate, planRename, planDelete } from './categories.js';
+import { INBOX, LABELS_FILE, SHELF, folderPaths, visibleFile, isBuiltIn, planCreate, planRename, planDelete } from './categories.js';
 
-const SHELF = {
-  '00_Inbox': ['📥', '收件匣', '剛收進來、還沒整理的'],
-  '10_Projects': ['🎯', '專案', '有目標、有期限的事'],
-  '20_Areas': ['🧭', '領域', '長期負責、要持續維護的'],
-  '30_Resources': ['📖', '資源', '學到的知識、文章、參考資料'],
-  '40_Archive': ['🗄️', '封存', '做完或暫時不用的'],
-};
 const VIEW_KEY = 'sb.library.view';
 
 function sizeText(n) {

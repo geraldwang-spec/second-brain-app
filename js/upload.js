@@ -3,7 +3,7 @@ import { h, toast } from './ui.js';
 import { vault } from './vault.js';
 import { NOTE_TYPES, FOLDERS, buildNote, noteFileName, attachmentName, parseTags, parseFrontmatter, linkName, safeTitle } from './notes.js';
 import { aiEnabled, organize } from './ai.js';
-import { folderPaths } from './categories.js';
+import { folderOptions } from './categories.js';
 import { bytesToBase64 } from './github.js';
 
 const MAX_FILE = 25 * 1024 * 1024;
@@ -32,9 +32,9 @@ export function mountUpload(root) {
   // 資料夾選單跟著書庫的類別（含自己新增的）更新
   const syncFolders = () => {
     const cur = folder.value;
-    const list = folderPaths(vault.files);
-    folder.replaceChildren(...list.map((f) => h('option', { value: f }, f)));
-    folder.value = list.includes(cur) ? cur : '00_Inbox';
+    const list = folderOptions(vault.files);
+    folder.replaceChildren(...list.map((o) => h('option', { value: o.value }, o.text)));
+    folder.value = list.some((o) => o.value === cur) ? cur : '00_Inbox';
   };
   vault.addEventListener('change', syncFolders);
   root.addEventListener('view-shown', syncFolders);

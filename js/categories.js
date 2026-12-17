@@ -16,6 +16,28 @@ export function inVisibleFolder(path) {
 /** 檔名本身也要看得見（.gitkeep 這種佔位檔不列出來） */
 export const visibleFile = (path) => inVisibleFolder(path) && !hiddenDir(path.split('/').pop());
 
+/** 五個預設類別的圖示、名稱、說明 */
+export const SHELF = {
+  '00_Inbox': ['📥', '收件匣', '剛收進來、還沒整理的'],
+  '10_Projects': ['🎯', '專案', '有目標、有期限的事'],
+  '20_Areas': ['🧭', '領域', '長期負責、要持續維護的'],
+  '30_Resources': ['📖', '資源', '學到的知識、文章、參考資料'],
+  '40_Archive': ['🗄️', '封存', '做完或暫時不用的'],
+};
+
+/** 下拉選單用：類別照樹狀排好，子類別往內縮。labels 是預設類別改過的顯示名稱 */
+export function folderOptions(files, labels = {}) {
+  return folderPaths(files).map((path) => {
+    const segs = path.split('/');
+    const last = segs[segs.length - 1];
+    if (segs.length === 1) {
+      const sh = SHELF[path];
+      return { value: path, text: sh ? `${sh[0]} ${path} ${labels[path] || sh[1]}` : `📁 ${path}` };
+    }
+    return { value: path, text: `${'\u3000'.repeat(segs.length - 1)}└ 📁 ${last}` };
+  });
+}
+
 /** 所有看得見的資料夾路徑（含子資料夾），加上五個預設類別 */
 export function folderPaths(files) {
   const set = new Set(FOLDERS);
