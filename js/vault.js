@@ -111,6 +111,14 @@ class Vault extends EventTarget {
     return sha;
   }
 
+  /** 搬移或刪除檔案（類別改名、刪除用）。changes 可以混用 {path, content}、{path, sha}、{path, delete:true}。完成後重新讀取筆記庫。 */
+  async restructure(changes, message) {
+    const sha = await this.client().commitFiles(changes, message);
+    if (this._loading) await this._loading.catch(() => {});
+    await this.load(true);
+    return sha;
+  }
+
   async readText(path) {
     if (this.texts.has(path)) return this.texts.get(path);
     return this.client().getFileText(path);

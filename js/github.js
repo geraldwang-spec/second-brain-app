@@ -120,6 +120,9 @@ export class GitHub {
     const parent = await this.req('GET', `/git/commits/${parentSha}`);
     const tree = [];
     for (const f of files) {
+      // delete：刪掉這個路徑；sha：沿用現有的內容（搬移檔案時用，不必重新上傳）
+      if (f.delete) { tree.push({ path: f.path, mode: '100644', type: 'blob', sha: null }); continue; }
+      if (f.sha && f.content == null) { tree.push({ path: f.path, mode: '100644', type: 'blob', sha: f.sha }); continue; }
       const bytes = typeof f.content === 'string' ? new TextEncoder().encode(f.content) : f.content;
       const blob = await this.req('POST', '/git/blobs', { content: bytesToBase64(bytes), encoding: 'base64' });
       tree.push({ path: f.path, mode: '100644', type: 'blob', sha: blob.sha });
