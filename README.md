@@ -3,7 +3,8 @@
 用手機、平板、電腦打開同一個網址，就能：
 
 - **上傳**：檔案（Markdown、文字、PDF、圖片）、拍照或直接貼文字，整理成 Obsidian 筆記存進私有筆記庫 `second-brain`。
-- **對話**：用問句找筆記，每個答案都列出出處（哪一篇筆記、哪一段），點出處可以直接打開原文。
+- **對話**：用問句找筆記，每個答案都列出出處（哪一篇筆記、哪一段），點出處可以直接打開原文。筆記的 `source` 是網址時，出處會標出「🌐 來自 某網站」。平板橫放和電腦（寬度 900px 以上）的原文會在畫面右側打開，左邊對話不會被蓋住；手機則是全螢幕打開。
+- **書庫**：像圖書館一樣逛筆記。分類就是資料夾（00_Inbox 收件匣、10_Projects 專案、20_Areas 領域、30_Resources 資源、40_Archive 封存），點進去會像檔案總管一樣列出子資料夾和筆記；也可以切到「依標籤」，或用書名（檔名）找。
 - **白板**：用手指、觸控筆或滑鼠手寫筆記，存成圖片和一篇筆記，之後可以再打開繼續寫。
 
 網址：<https://geraldwang-spec.github.io/second-brain-app/>
@@ -48,7 +49,7 @@
 | `js/search.js` | 切段與 BM25 搜尋 |
 | `js/notes.js` | 筆記格式、屬性、檔名 |
 | `js/ai.js`、`js/gemini.js` | Claude 或 Gemini（回答、整理筆記、手寫轉文字） |
-| `js/chat.js`、`js/upload.js`、`js/whiteboard.js`、`js/settings.js` | 四個分頁 |
+| `js/chat.js`、`js/library.js`、`js/upload.js`、`js/whiteboard.js`、`js/settings.js` | 五個分頁 |
 | `sw.js`、`manifest.webmanifest` | 加入主畫面與離線開啟 |
 | `vendor/` | marked、DOMPurify、pdf.js、Anthropic SDK（授權見 `vendor/THIRD_PARTY_NOTICES.md`） |
 

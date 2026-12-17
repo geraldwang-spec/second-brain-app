@@ -3,6 +3,7 @@ import { h, renderMarkdown, hydrate, openNote, toast } from './ui.js';
 import { vault } from './vault.js';
 import { snippet } from './search.js';
 import { aiEnabled, aiName, answer } from './ai.js';
+import { sourceSite } from './notes.js';
 
 const SUGGEST = ['我之前學過哪些 Python 的東西？', '有沒有踩坑紀錄跟 Nginx 有關？', '第二大腦的資料夾怎麼分？'];
 
@@ -132,5 +133,12 @@ function sourceList(hits, q, used) {
       h('span', { class: 'n' }, `[${n}]`),
       h('span', {},
         h('span', { class: 'p' }, x.doc.path + (x.doc.heading ? ` › ${x.doc.heading}` : '')),
+        siteTag(x.doc.source),
         h('span', { class: 's' }, snippet(x.doc.text, q))))));
+}
+
+/** 筆記的 source 是網址時，標出是從哪個網站來的 */
+function siteTag(source) {
+  const s = sourceSite(source);
+  return s ? h('span', { class: 'site', title: s.url }, `🌐 來自 ${s.site}`) : null;
 }

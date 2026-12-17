@@ -68,7 +68,7 @@ export function docsFromNote(path, text) {
   const { data, body } = parseFrontmatter(text);
   const title = linkName(path);
   const tags = Array.isArray(data.tags) ? data.tags : data.tags ? [data.tags] : [];
-  const meta = { path, title, tags, type: data.type || '', status: data.status || '', created: data.created || '' };
+  const meta = { path, title, tags, type: data.type || '', status: data.status || '', created: data.created || '', source: Array.isArray(data.source) ? data.source.join(' ') : (data.source || '') };
   const chunks = chunkMarkdown(body);
   if (!chunks.length) chunks.push({ heading: '', text: body.trim() || title, line: 1 });
   return chunks.map((c, i) => ({ ...meta, id: `${path}#${i}`, heading: c.heading, text: c.text, line: c.line }));

@@ -138,3 +138,42 @@ export function isIndexable(path) {
   if (!/\.(md|markdown|txt)$/i.test(path)) return false;
   return !path.split('/').some((seg) => seg.startsWith('.') || seg === '_templates');
 }
+
+/**
+ * 從 source 屬性找出網址，回傳 { url, site }；不是網址（例如「Claude 對話」）就回傳 null。
+ * site 是去掉 www. 的網域，例如 developer.mozilla.org。
+ */
+export function sourceSite(source) {
+  const s = Array.isArray(source) ? source.join(' ') : String(source || '');
+  const m = s.match(/https?:\/\/[^\s<>"'）)\]]+/i);
+  if (!m) return null;
+  try {
+    const u = new URL(m[0]);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    return { url: u.href, site: u.hostname.replace(/^www\./i, '') };
+  } catch { return null; }
+}
+
+/** 檔名拆成日期和標題：「2026-12-17 openssl 加密 token.md」→ { date, title } */
+export function splitNoteName(path) {
+  const name = linkName(path);
+  const m = name.match(/^(\d{4}-\d{2}-\d{2})(?:-\d{6})?\s+(.*)$/);
+  return m ? { date: m[1], title: m[2] || name } : { date: '', title: name };
+}
+
+/** 筆記的第一句摘要：優先用三行摘要的第一行，沒有就用內文第一段 */
+export function firstSummary(body) {
+  const lines = String(body || '').split('\n');
+  for (const raw of lines) {
+    const l = raw.trim();
+    const m = l.match(/^>\s*\d+[.、]\s*(.+)$/);
+    if (m && m[1].trim()) return m[1].trim();
+  }
+  for (const raw of lines) {
+    const l = raw.trim();
+    if (!l || /^#|^>\s*\[!|^---|^!\[\[|^- \[\[|^```/.test(l)) continue;
+    const t = l.replace(/^>\s*/, '').replace(/^[-*]\s+/, '').replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, a, b) => b || a).trim();
+    if (t) return t.slice(0, 120);
+  }
+  return '';
+}

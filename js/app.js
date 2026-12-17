@@ -1,12 +1,13 @@
 // 進入點：切換分頁、顯示筆記庫狀態、註冊離線快取。
 import { mountChat } from './chat.js';
 import { mountUpload } from './upload.js';
+import { mountLibrary } from './library.js';
 import { mountWhiteboard } from './whiteboard.js';
 import { mountSettings } from './settings.js';
 import { initNoteDialog } from './ui.js';
 import { vault } from './vault.js';
 
-const views = { chat: mountChat, upload: mountUpload, board: mountWhiteboard, settings: mountSettings };
+const views = { chat: mountChat, library: mountLibrary, upload: mountUpload, board: mountWhiteboard, settings: mountSettings };
 const mounted = new Set();
 
 function show() {

@@ -1,7 +1,7 @@
 // 共用的畫面元件：提示訊息、Markdown 轉 HTML、筆記檢視視窗。
 import { marked } from '../vendor/marked.esm.js';
 import DOMPurify from '../vendor/purify.es.mjs';
-import { parseFrontmatter } from './notes.js';
+import { parseFrontmatter, sourceSite } from './notes.js';
 import { vault } from './vault.js';
 import { loadSettings } from './store.js';
 
@@ -82,13 +82,16 @@ export async function openNote(path, highlight = '') {
   const s = loadSettings();
   document.getElementById('note-obsidian').href = `obsidian://open?vault=${encodeURIComponent(s.repo)}&file=${encodeURIComponent(path.replace(/\.md$/i, ''))}`;
   body.innerHTML = '<p class="muted">讀取中…</p>';
-  if (!dlg.open) dlg.showModal();
+  openPanel(dlg);
   try {
     const text = await vault.readText(path);
     const { data, body: md } = parseFrontmatter(text);
     const fm = Object.entries(data).filter(([, v]) => v && (!Array.isArray(v) || v.length))
       .map(([k, v]) => `<span class="badge">${esc(k)}: ${esc(Array.isArray(v) ? v.join(', ') : v)}</span>`).join('');
     body.innerHTML = (fm ? `<div class="fm">${fm}</div>` : '') + renderMarkdown(md);
+    const src = sourceSite(data.source);
+    if (src) body.prepend(h('p', { class: 'note-src' }, '🌐 這篇資料來自 ',
+      h('a', { href: src.url, target: '_blank', rel: 'noopener noreferrer' }, src.site), '（點開看原始網頁）'));
     hydrate(body);
     if (highlight) markText(body, highlight);
   } catch (e) {
@@ -110,8 +113,37 @@ function markText(root, text) {
   if (best) { best.classList.add('hl'); best.scrollIntoView({ block: 'center' }); }
 }
 
+/** 平板橫放和電腦（寬度 900px 以上）用右側面板，手機用全螢幕彈出視窗 */
+const WIDE = '(min-width: 900px)';
+function isWide() { return typeof matchMedia === 'function' && matchMedia(WIDE).matches; }
+
+function openPanel(dlg) {
+  if (dlg.open) {
+    // 已經開著：換成另一篇就好，不用重開
+    if (dlg.classList.contains('panel') || !isWide()) return;
+    dlg.close();
+  }
+  if (isWide()) {
+    dlg.classList.add('panel');
+    document.body.classList.add('panel-open');
+    dlg.show();
+  } else {
+    dlg.classList.remove('panel');
+    dlg.showModal();
+  }
+  dlg.querySelector('article')?.scrollTo?.(0, 0);
+}
+
 export function initNoteDialog() {
   const dlg = document.getElementById('note-dialog');
   document.getElementById('note-close').addEventListener('click', () => dlg.close());
-  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg && !dlg.classList.contains('panel')) dlg.close(); });
+  dlg.addEventListener('close', () => { document.body.classList.remove('panel-open'); dlg.classList.remove('panel'); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && dlg.open && dlg.classList.contains('panel')) dlg.close(); });
+  // 視窗從寬變窄（例如平板轉直）時，把右側面板換成一般視窗
+  if (typeof matchMedia === 'function') {
+    const mq = matchMedia(WIDE);
+    const onChange = () => { if (dlg.open && dlg.classList.contains('panel') !== mq.matches) { dlg.close(); openPanel(dlg); } };
+    mq.addEventListener ? mq.addEventListener('change', onChange) : mq.addListener?.(onChange);
+  }
 }

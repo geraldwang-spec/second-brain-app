@@ -29,7 +29,7 @@ export function mountUpload(root) {
   const type = h('select', {}, Object.entries(NOTE_TYPES).map(([k, v]) => h('option', { value: k }, v)));
   const folder = h('select', {}, FOLDERS.map((f) => h('option', { value: f }, f)));
   const tags = h('input', { type: 'text', placeholder: '例如：python, 爬蟲' });
-  const source = h('input', { type: 'url', placeholder: '網址或出處（選填）' });
+  const source = h('input', { type: 'url', placeholder: '從網路來的請貼網址，會標出是哪個網站' });
   const useAI = h('input', { type: 'checkbox', id: 'use-ai' });
   const aiLabel = h('label', { for: 'use-ai' }, ' 讓 AI 產生標題、三行摘要、標籤，並建議資料夾（圖片會轉成文字）');
   const prepare = h('button', { class: 'btn primary', type: 'button' }, '產生筆記預覽');
@@ -94,6 +94,11 @@ export function mountUpload(root) {
       status.textContent = '讀取筆記庫…';
       await vault.load().catch(() => {});
       drafts = [];
+      // 貼上的文字第一行如果是網址，又沒填來源，就把它當成來源網址
+      if (!source.value.trim()) {
+        const first = text.value.trim().split('\n')[0].trim();
+        if (/^https?:\/\/\S+$/i.test(first)) source.value = first;
+      }
       const opts = { title: title.value.trim(), type: type.value, folder: folder.value, tags: parseTags(tags.value), source: source.value.trim(), ai: useAI.checked };
       if (text.value.trim()) {
         status.textContent = '整理貼上的文字…';
