@@ -513,6 +513,15 @@ export function mountWhiteboard(root) {
   try { const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); if (d) loadData(d); } catch { /* ignore */ }
   syncBar();
   root.addEventListener('view-shown', () => { resize(); refreshOpenList(); });
+  // 書庫移動或刪除了這個白板的筆記：跟著更新，下次存檔才不會存回舊位置
+  window.addEventListener('sb-files-moved', (e) => {
+    const m = (e.detail || []).find((x) => x.from === st.meta.notePath);
+    if (m) { st.meta.notePath = m.to; saveDraft(); }
+  });
+  window.addEventListener('sb-files-deleted', (e) => {
+    const gone = new Set(e.detail || []);
+    if (st.meta.notePath && gone.has(st.meta.notePath)) { st.meta = { ...st.meta, id: '', notePath: '' }; saveDraft(); }
+  });
 }
 
 const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

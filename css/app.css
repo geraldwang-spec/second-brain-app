@@ -251,3 +251,24 @@ label.check input { width: 20px; height: 20px; }
 .details .c-size { text-align: right; }
 .details .c-tags { color: var(--muted); font-size: 13px; }
 @media (max-width: 640px) { .details .c-tags, .details .c-size { display: none; } }
+
+/* ---- 書庫：選取、移動、刪除 ---- */
+.files li { display: flex; align-items: stretch; }
+.files li > .file { flex: 1; min-width: 0; }
+.files li.picked, table.details tr.picked, .shelf .kids li.picked { background: var(--accent-weak); }
+.shelf .kids li.kid-file { display: flex; align-items: center; }
+.shelf .kids li.kid-file > button:first-child { flex: 1; min-width: 0; }
+.files .file, tr.item, .shelf .kids button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.more { flex: none; border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; padding: 4px 12px; border-radius: 8px; cursor: pointer; min-width: 40px; }
+.more:hover, .more:focus-visible { background: var(--accent-weak); color: var(--text); }
+.shelf .kids button.more { width: auto; padding: 4px 10px; }
+.sel { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border: 2px solid var(--border); border-radius: 6px; margin-right: 8px; font-size: 14px; color: #fff; vertical-align: middle; }
+.sel.on { background: var(--accent); border-color: var(--accent); }
+.sel-bar { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 -4px 16px rgba(0,0,0,.12); }
+.sel-bar .count { font-weight: 600; }
+.sel-bar .grow { flex: 1; }
+.item-menu .menu-list { display: grid; gap: 8px; }
+.item-menu .menu-list .btn { justify-content: flex-start; text-align: left; padding: 10px 14px; }
+.pick-list { margin: 0; padding-left: 4px; list-style: none; display: grid; gap: 4px; max-height: 200px; overflow-y: auto; }
+.warn-list { margin: 0; padding-left: 18px; color: var(--danger); font-size: 14px; display: grid; gap: 4px; }
+.save-dialog .row.end { justify-content: flex-end; }
