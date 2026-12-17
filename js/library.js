@@ -90,45 +90,50 @@ export function mountLibrary(root) {
   }
 
   /** 詳細資料：像檔案總管的詳細資料清單，點欄位標題排序 */
+  const typeText = (n) => NOTE_TYPES[n.type] || n.type || (n.note ? '' : '附件');
+  const sortVal = {
+    name: (n) => n.title, date: (n) => n.date || '', type: typeText,
+    tags: (n) => n.tags.join(', '), size: (n) => n.size,
+  };
+  const sortItems = (items) => [...items].sort((a, b) => {
+    const x = sortVal[sort.key](a), y = sortVal[sort.key](b);
+    const c = typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'zh-Hant');
+    return c * sort.dir || a.title.localeCompare(b.title, 'zh-Hant');
+  });
+
+  /** 詳細資料裡的一列檔案；depth 是展開後的縮排層數 */
+  function fileTr(n, depth = 0, showFolder = false) {
+    const site = sourceSite(n.source);
+    const folder = n.path.includes('/') ? n.path.slice(0, n.path.lastIndexOf('/')) : '';
+    return h('tr', { class: 'item', onclick: () => openItem(n), title: n.path },
+      h('td', { class: 'c-name' },
+        h('span', { class: 'tree', style: `padding-left:${depth * 22}px` }, h('span', { class: 'twisty none', 'aria-hidden': 'true' }),
+          h('button', { type: 'button', class: 'linkish' }, `${n.note ? '📄' : '📎'} ${n.title}`)),
+        site ? h('span', { class: 'sub' }, ` 🌐 ${site.site}`) : null,
+        showFolder && folder ? h('span', { class: 'sub' }, ` 📁 ${folder}`) : null),
+      h('td', { class: 'c-date' }, n.date),
+      h('td', { class: 'c-type' }, typeText(n)),
+      h('td', { class: 'c-tags' }, n.tags.map((t) => `#${t}`).join(' ')),
+      h('td', { class: 'c-size' }, sizeText(n.size)));
+  }
+
+  /** 詳細資料：像檔案總管的詳細資料清單，點欄位標題排序 */
   function detailsTable(dirs, items, showFolder = false) {
     const cols = [['name', '名稱'], ['date', '日期'], ['type', '類型'], ['tags', '標籤'], ['size', '大小']];
-    const val = {
-      name: (n) => n.title, date: (n) => n.date || '', type: (n) => NOTE_TYPES[n.type] || n.type || (n.note ? '' : '附件'),
-      tags: (n) => n.tags.join(', '), size: (n) => n.size,
-    };
-    const sorted = [...items].sort((a, b) => {
-      const x = val[sort.key](a), y = val[sort.key](b);
-      const c = typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'zh-Hant');
-      return c * sort.dir || a.title.localeCompare(b.title, 'zh-Hant');
-    });
     const head = h('tr', {}, cols.map(([k, label]) => h('th', { class: `c-${k}` },
       h('button', { type: 'button', onclick: () => { sort = sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: k === 'date' || k === 'size' ? -1 : 1 }; render(); } },
         label, sort.key === k ? (sort.dir > 0 ? ' ▲' : ' ▼') : ''))));
-    const rows = [
-      ...dirs.flatMap((d) => dirRows(d, 0)),
-      ...sorted.map((n) => {
-        const site = sourceSite(n.source);
-        const folder = n.path.includes('/') ? n.path.slice(0, n.path.lastIndexOf('/')) : '';
-        return h('tr', { onclick: () => openItem(n), title: n.path },
-          h('td', { class: 'c-name' }, h('button', { type: 'button', class: 'linkish' }, `${n.note ? '📄' : '📎'} ${n.title}`),
-            site ? h('span', { class: 'sub' }, ` 🌐 ${site.site}`) : null,
-            showFolder && folder ? h('span', { class: 'sub' }, ` 📁 ${folder}`) : null),
-          h('td', { class: 'c-date' }, n.date),
-          h('td', { class: 'c-type' }, val.type(n)),
-          h('td', { class: 'c-tags' }, n.tags.map((t) => `#${t}`).join(' ')),
-          h('td', { class: 'c-size' }, sizeText(n.size)));
-      }),
-    ];
+    const rows = [...dirs.flatMap((d) => dirRows(d, 0)), ...sortItems(items).map((n) => fileTr(n, 0, showFolder))];
     return h('div', { class: 'details-wrap' }, h('table', { class: 'details' }, h('thead', {}, head), h('tbody', {}, rows)));
   }
 
-  /** 三角形：有子類別才顯示，點了在原地展開／收合，不會進入類別 */
+  /** 三角形：類別裡有子類別或檔案才顯示，點了在原地展開／收合，不會進入類別 */
   function twisty(d) {
     if (!d.path || !d.kids) return h('span', { class: 'twisty none', 'aria-hidden': 'true' });
     const open = expanded.has(d.path);
     return h('button', {
       type: 'button', class: `twisty${open ? ' open' : ''}`, 'aria-expanded': open ? 'true' : 'false',
-      'aria-label': `${open ? '收合' : '展開'}「${d.path}」的子類別`, title: open ? '收合子類別' : '展開子類別',
+      'aria-label': `${open ? '收合' : '展開'}「${d.path}」`, title: open ? '收合' : '展開，看子類別和裡面的資料',
       onclick: (e) => { e.stopPropagation(); open ? expanded.delete(d.path) : expanded.add(d.path); render(); },
     }, '▶');
   }
@@ -142,7 +147,8 @@ export function mountLibrary(root) {
       h('td', { class: 'c-date' }, ''), h('td', { class: 'c-type' }, depth ? '子類別' : '類別'), h('td', { class: 'c-tags' }, ''),
       h('td', { class: 'c-size' }, `${d.count} 份`));
     if (!d.path || !expanded.has(d.path)) return [row];
-    return [row, ...d.children().flatMap((c) => dirRows(c, depth + 1))];
+    // 展開：先列子類別，再列這個類別裡的筆記和檔案
+    return [row, ...d.children().flatMap((c) => dirRows(c, depth + 1)), ...sortItems(d.files()).map((n) => fileTr(n, depth + 1))];
   }
 
   function crumbs(parts, tools) {
@@ -162,8 +168,11 @@ export function mountLibrary(root) {
           h('span', { class: 'nm' }, d.name),
           d.sub ? h('span', { class: 'ct' }, d.sub) : null,
           h('span', { class: 'ct' }, `${d.count} 份`))),
-      open ? h('ul', { class: 'kids' }, d.children().map((c) => h('li', {}, h('button', { type: 'button', onclick: c.go },
-        `📁 ${c.name}`, h('span', { class: 'ct' }, ` ${c.count} 份${c.kids ? '・有子類別' : ''}`))))) : null);
+      open ? h('ul', { class: 'kids' },
+        d.children().map((c) => h('li', {}, h('button', { type: 'button', onclick: c.go },
+          `📁 ${c.name}`, h('span', { class: 'ct' }, ` ${c.count} 份`)))),
+        [...d.files()].sort(byNewest).map((n) => h('li', {}, h('button', { type: 'button', title: n.path, onclick: () => openItem(n) },
+          `${n.note ? '📄' : '📎'} ${n.title}`, n.date ? h('span', { class: 'ct' }, ` ${n.date}`) : null)))) : null);
   }
 
   function folderLabel(path) {
@@ -259,8 +268,9 @@ export function mountLibrary(root) {
       const top = !parent && SHELF[d];
       return {
         path, ico: top ? SHELF[d][0] : '📁', name: top ? `${d} ${shelfName(d)}` : d, sub: top ? SHELF[d][2] : '', count: subs.get(d),
-        kids: known.some((p) => p.startsWith(path + '/')),
+        kids: known.some((p) => p.startsWith(path + '/')) || subs.get(d) > 0,
         children: () => childDirs(path, all, known),
+        files: () => all.filter((n) => n.path.startsWith(path + '/') && !n.path.slice(path.length + 1).includes('/')),
         go: () => { cwd = path; render(); },
       };
     });

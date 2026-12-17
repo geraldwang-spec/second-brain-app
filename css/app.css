@@ -141,7 +141,7 @@ textarea { resize: vertical; min-height: 90px; line-height: 1.5; }
 .shelf .ico { font-size: 26px; }
 .shelf .nm { font-weight: 600; }
 .shelf .ct { font-size: 13px; color: var(--muted); }
-.shelf .kids { list-style: none; margin: 2px 0 4px 34px; padding: 0; border-left: 1px solid var(--border); }
+.shelf .kids { list-style: none; max-height: 320px; overflow-y: auto; margin: 2px 0 4px 34px; padding: 0; border-left: 1px solid var(--border); }
 .shelf .kids button { border: 0; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; padding: 6px 10px; cursor: pointer; width: 100%; border-radius: 6px; }
 .shelf .kids button:hover { background: var(--accent-weak); }
 /* 三角形：展開／收合子類別。按鈕做大一點，手指點得到 */
@@ -153,7 +153,6 @@ textarea { resize: vertical; min-height: 90px; line-height: 1.5; }
 .shelf-top .twisty { margin-top: 6px; }
 .details .tree { display: inline-flex; align-items: center; gap: 2px; }
 .details td.c-name { padding-top: 2px; padding-bottom: 2px; }
-.details tr:not(.dir) td.c-name { padding-left: 44px; }
 .files { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
 .files li + li { border-top: 1px solid var(--border); }
 .file { width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 10px 12px; cursor: pointer; display: flex; gap: 10px; align-items: flex-start; font: inherit; }
