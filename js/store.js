@@ -9,6 +9,9 @@ export const DEFAULT_SETTINGS = {
   token: '',
   anthropicKey: '',
   model: 'claude-opus-5-5',
+  provider: 'claude', // claude | gemini
+  geminiKey: '',
+  geminiModel: 'gemini-3.1-flash-lite',
 };
 
 export function loadSettings() {

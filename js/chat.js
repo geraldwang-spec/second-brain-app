@@ -2,7 +2,7 @@
 import { h, renderMarkdown, hydrate, openNote, toast } from './ui.js';
 import { vault } from './vault.js';
 import { snippet } from './search.js';
-import { aiEnabled, answer } from './ai.js';
+import { aiEnabled, aiName, answer } from './ai.js';
 
 const SUGGEST = ['我之前學過哪些 Python 的東西？', '有沒有踩坑紀錄跟 Nginx 有關？', '第二大腦的資料夾怎麼分？'];
 
@@ -26,8 +26,8 @@ export function mountChat(root) {
 
   const refreshMode = () => {
     modeNote.textContent = aiEnabled()
-      ? 'AI 模式：先搜尋你的筆記，再請 Claude 整理答案。'
-      : '搜尋模式：列出最相關的筆記段落。到「設定」加上 Claude API 金鑰，就能讓 AI 整理成答案。';
+      ? `AI 模式：先搜尋你的筆記，再請 ${aiName()} 整理答案。`
+      : '搜尋模式：列出最相關的筆記段落。到「設定」加上 Claude 或 Gemini 的 API 金鑰，就能讓 AI 整理成答案。';
   };
   refreshMode();
   root.addEventListener('view-shown', refreshMode);

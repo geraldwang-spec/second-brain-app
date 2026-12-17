@@ -56,7 +56,7 @@ export function mountUpload(root) {
 
   const refreshAI = () => {
     useAI.disabled = !aiEnabled();
-    if (useAI.disabled) { useAI.checked = false; aiLabel.title = '到「設定」加上 Claude API 金鑰後可用'; }
+    if (useAI.disabled) { useAI.checked = false; aiLabel.title = '到「設定」加上 Claude 或 Gemini 的 API 金鑰後可用'; }
     else if (!useAI.dataset.touched) useAI.checked = true;
   };
   useAI.addEventListener('change', () => { useAI.dataset.touched = '1'; });

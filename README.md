@@ -16,7 +16,9 @@
    - Permissions → Repository permissions → **Contents：Read and write**
    - 設定到期日
 2. 打開網頁的「設定」，GitHub 帳號填 `geraldwang-spec`，貼上 token，按「儲存並測試連線」。
-3. （選填）貼上 Claude API 金鑰（在 platform.claude.com 建立）。有金鑰時，對話會由 Claude 整理成答案，並把「筆記裡寫的」和「一般知識補充」分開；上傳時也能自動產生標題、三行摘要和標籤，白板可以把手寫轉成文字。API 用量由 Anthropic 向你的帳戶收費。沒有金鑰也能用：對話會列出最相關的筆記段落和出處。
+3. （選填）選一個 AI 並貼上金鑰。有金鑰時，對話會由 AI 整理成答案，並把「筆記裡寫的」和「一般知識補充」分開；上傳時也能自動產生標題、三行摘要和標籤，白板可以把手寫轉成文字。沒有金鑰也能用：對話會列出最相關的筆記段落和出處。
+   - **Gemini（免費額度）：** 到 Google AI Studio 按「Get API key」建立金鑰。免費方案有每分鐘和每天的次數上限，而且送出的內容（問題和搜尋到的筆記段落）可能被 Google 用來改進產品。
+   - **Claude（付費）：** 到 platform.claude.com 建立金鑰，用量由 Anthropic 收費。
 4. 手機或平板想要像 App 一樣打開：在瀏覽器選「加入主畫面」。
 
 每台裝置都要各自貼一次 token。
@@ -24,8 +26,8 @@
 ## 隱私與安全
 
 - 這個 repo 是公開的，只放網頁程式碼，**不含任何筆記、token 或金鑰**。筆記都在私有的 `second-brain`。
-- token 和金鑰只存在你那台裝置的瀏覽器（localStorage），網頁直接連到 `api.github.com` 和 `api.anthropic.com`，不經過其他伺服器。
-- 網頁設了 Content Security Policy，只允許連到上面兩個網址，也只執行這個 repo 自己的程式。
+- token 和金鑰只存在你那台裝置的瀏覽器（localStorage），網頁直接連到 `api.github.com`、`api.anthropic.com` 和 `generativelanguage.googleapis.com`，不經過其他伺服器。
+- 網頁設了 Content Security Policy，只允許連到上面這些網址，也只執行這個 repo 自己的程式。
 - 在公用電腦用完，到「設定」按「清除這台裝置的設定」。
 
 ## 運作方式
@@ -45,7 +47,7 @@
 | `js/vault.js` | 筆記庫快取與搜尋索引 |
 | `js/search.js` | 切段與 BM25 搜尋 |
 | `js/notes.js` | 筆記格式、屬性、檔名 |
-| `js/ai.js` | Claude API（回答、整理筆記、手寫轉文字） |
+| `js/ai.js`、`js/gemini.js` | Claude 或 Gemini（回答、整理筆記、手寫轉文字） |
 | `js/chat.js`、`js/upload.js`、`js/whiteboard.js`、`js/settings.js` | 四個分頁 |
 | `sw.js`、`manifest.webmanifest` | 加入主畫面與離線開啟 |
 | `vendor/` | marked、DOMPurify、pdf.js、Anthropic SDK（授權見 `vendor/THIRD_PARTY_NOTICES.md`） |

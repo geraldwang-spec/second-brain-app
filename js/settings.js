@@ -3,7 +3,8 @@ import { h, toast } from './ui.js';
 import { loadSettings, saveSettings, clearSettings, cacheClear } from './store.js';
 import { GitHub } from './github.js';
 import { vault } from './vault.js';
-import { MODELS } from './ai.js';
+import { MODELS, PROVIDERS, providerOf } from './ai.js';
+import { GEMINI_MODELS, DEFAULT_GEMINI_MODEL } from './gemini.js';
 
 export function mountSettings(root) {
   root.classList.add('pad');
@@ -14,9 +15,25 @@ export function mountSettings(root) {
   const token = h('input', { type: 'password', value: s.token, placeholder: 'github_pat_…', autocomplete: 'off' });
   const key = h('input', { type: 'password', value: s.anthropicKey, placeholder: 'sk-ant-…（選填）', autocomplete: 'off' });
   const model = h('select', {}, MODELS.map((m) => h('option', { value: m.id, selected: m.id === s.model }, m.label)));
+  const provider = h('select', {}, PROVIDERS.map((p) => h('option', { value: p.id, selected: p.id === providerOf(s) }, p.label)));
+  const gKey = h('input', { type: 'password', value: s.geminiKey || '', placeholder: 'AIza…（選填）', autocomplete: 'off' });
+  const gModelId = s.geminiModel || DEFAULT_GEMINI_MODEL;
+  const gModel = h('select', {}, [...GEMINI_MODELS, ...(GEMINI_MODELS.some((m) => m.id === gModelId) ? [] : [{ id: gModelId, label: gModelId }])]
+    .map((m) => h('option', { value: m.id, selected: m.id === gModelId }, m.label)));
+  const claudeBox = h('div', {},
+    h('div', { class: 'field' }, h('label', {}, 'Claude API 金鑰（在 platform.claude.com 建立）'), key),
+    h('div', { class: 'field' }, h('label', {}, 'Claude 模型'), model),
+    h('p', { class: 'muted' }, 'Claude 的用量由 Anthropic 向你的帳戶收費。'));
+  const geminiBox = h('div', {},
+    h('div', { class: 'field' }, h('label', {}, 'Gemini API 金鑰（在 Google AI Studio 的「Get API key」建立）'), gKey),
+    h('div', { class: 'field' }, h('label', {}, 'Gemini 模型'), gModel),
+    h('p', { class: 'muted' }, '免費方案有每分鐘和每天的次數上限，用完要等一下或隔天。注意：免費方案送出的內容（你的問題和搜尋到的筆記段落）可能被 Google 用來改進產品，太私密的筆記請斟酌。'));
+  const syncProvider = () => { claudeBox.hidden = provider.value !== 'claude'; geminiBox.hidden = provider.value !== 'gemini'; };
+  provider.addEventListener('change', syncProvider);
+  syncProvider();
   const result = h('p', { class: 'muted' });
 
-  const collect = () => ({ owner: owner.value.trim(), repo: repo.value.trim(), branch: branch.value.trim() || 'main', token: token.value.trim(), anthropicKey: key.value.trim(), model: model.value });
+  const collect = () => ({ owner: owner.value.trim(), repo: repo.value.trim(), branch: branch.value.trim() || 'main', token: token.value.trim(), anthropicKey: key.value.trim(), model: model.value, provider: provider.value, geminiKey: gKey.value.trim(), geminiModel: gModel.value });
 
   const saveBtn = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
     const n = collect();
@@ -53,10 +70,11 @@ export function mountSettings(root) {
           h('li', {}, 'Permissions → Repository permissions → Contents 設成「Read and write」。'),
           h('li', {}, '設定到期日，產生後把 token 貼到上面。每台裝置各貼一次。')))),
     h('div', { class: 'card' },
-      h('h3', { style: 'margin-top:0' }, 'Claude（選填）'),
-      h('p', { class: 'muted' }, '加上 API 金鑰後，對話會由 Claude 整理成答案，上傳時也能自動產生摘要與標籤。沒有金鑰時，對話會改成列出最相關的筆記段落。API 用量會由 Anthropic 向你的帳戶收費。'),
-      h('div', { class: 'field' }, h('label', {}, 'Claude API 金鑰（在 platform.claude.com 建立）'), key),
-      h('div', { class: 'field' }, h('label', {}, '模型'), model)),
+      h('h3', { style: 'margin-top:0' }, 'AI（選填）'),
+      h('p', { class: 'muted' }, '加上 API 金鑰後，對話會由 AI 整理成答案，上傳時也能自動產生摘要與標籤，白板可以把手寫轉成文字。沒有金鑰時，對話會改成列出最相關的筆記段落。'),
+      h('div', { class: 'field' }, h('label', {}, '用哪一個 AI'), provider),
+      claudeBox,
+      geminiBox),
     h('div', { class: 'row' }, saveBtn),
     result,
     h('div', { class: 'card', style: 'margin-top:20px' },

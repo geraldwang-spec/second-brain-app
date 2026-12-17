@@ -1,5 +1,11 @@
-// Claude API：在瀏覽器裡用使用者自己的 API 金鑰直接呼叫，金鑰只存在這台裝置。
+// AI：Claude 或 Gemini，在瀏覽器裡用使用者自己的 API 金鑰直接呼叫，金鑰只存在這台裝置。
 import { loadSettings } from './store.js';
+import { Gemini, DEFAULT_GEMINI_MODEL, extractJson } from './gemini.js';
+
+export const PROVIDERS = [
+  { id: 'claude', label: 'Claude（Anthropic，付費）' },
+  { id: 'gemini', label: 'Gemini（Google，有免費額度）' },
+];
 
 export const MODELS = [
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5（最聰明，預設）' },
@@ -16,7 +22,16 @@ async function client() {
   return { c: new Anthropic({ apiKey: s.anthropicKey, dangerouslyAllowBrowser: true }), model: s.model || MODELS[0].id };
 }
 
-export const aiEnabled = () => !!loadSettings().anthropicKey;
+export function providerOf(s = loadSettings()) { return s.provider === 'gemini' ? 'gemini' : 'claude'; }
+export function aiEnabled() {
+  const s = loadSettings();
+  return providerOf(s) === 'gemini' ? !!s.geminiKey : !!s.anthropicKey;
+}
+export const aiName = () => (providerOf() === 'gemini' ? 'Gemini' : 'Claude');
+function gemini() {
+  const s = loadSettings();
+  return new Gemini({ apiKey: s.geminiKey, model: s.geminiModel || DEFAULT_GEMINI_MODEL });
+}
 
 // Opus 5.5 與 Sonnet 5.5 被安全機制拒絕時，由伺服器自動改用其他模型重試
 function baseParams(model) {
@@ -55,12 +70,15 @@ const ANSWER_SYSTEM = `你是使用者的「第二大腦」助理，幫他從自
  * hits：[{ doc: {path, heading, text} }]，history：[{role, content}]（純文字）
  */
 export async function answer({ question, hits, history = [], onText }) {
-  const { c, model } = await client();
   const notes = hits.map((h, i) => `<note n="${i + 1}" path="${escapeAttr(h.doc.path)}"${h.doc.heading ? ` section="${escapeAttr(h.doc.heading)}"` : ''}>\n${h.doc.text}\n</note>`).join('\n');
   const messages = [
     ...history.slice(-6),
     { role: 'user', content: `<notes>\n${notes || '（沒有找到相關段落）'}\n</notes>\n\n問題：${question}` },
   ];
+  if (providerOf() === 'gemini') {
+    return gemini().stream({ system: ANSWER_SYSTEM, turns: messages.map((m) => ({ role: m.role, text: String(m.content) })) }, onText);
+  }
+  const { c, model } = await client();
   try {
     const stream = c.beta.messages.stream({ ...baseParams(model), max_tokens: 8000, system: ANSWER_SYSTEM, messages });
     stream.on('text', (t) => onText?.(t));
@@ -91,10 +109,18 @@ type：note 一般筆記、pitfall 踩坑紀錄、learning 學習心得、articl
 
 /** 產生標題、三行摘要、標籤、類型、建議資料夾（圖片則加上文字轉錄） */
 export async function organize({ text = '', imageBase64 = '', imageType = 'image/png', hint = '' }) {
+  const prompt = `${hint ? `補充說明：${hint}\n\n` : ''}<material>\n${text.slice(0, 60000) || '（只有圖片）'}\n</material>`;
+  if (providerOf() === 'gemini') {
+    const out = await gemini().generate({
+      system: `${ORGANIZE_SYSTEM}\n\n只輸出一個 JSON 物件，不要其他文字，格式：\n${GEMINI_JSON_HINT}`,
+      turns: [{ role: 'user', text: prompt, image: imageBase64 ? { data: imageBase64, mime: imageType } : null }],
+    });
+    return normalizeOrganized(extractJson(out));
+  }
   const { c, model } = await client();
   const content = [];
   if (imageBase64) content.push({ type: 'image', source: { type: 'base64', media_type: imageType, data: imageBase64 } });
-  content.push({ type: 'text', text: `${hint ? `補充說明：${hint}\n\n` : ''}<material>\n${text.slice(0, 60000) || '（只有圖片）'}\n</material>` });
+  content.push({ type: 'text', text: prompt });
   try {
     const msg = await c.beta.messages.create({
       ...baseParams(model),
@@ -103,10 +129,23 @@ export async function organize({ text = '', imageBase64 = '', imageType = 'image
       output_config: { effort: 'low', format: { type: 'json_schema', schema: ORGANIZE_SCHEMA } },
       messages: [{ role: 'user', content }],
     });
-    const out = JSON.parse(textOf(msg));
-    out.summary = (out.summary || []).slice(0, 3);
-    return out;
+    return normalizeOrganized(JSON.parse(textOf(msg)));
   } catch (e) { throw friendly(e); }
+}
+
+const GEMINI_JSON_HINT = `{"title": "關鍵字標題，15 字以內，不含日期", "summary": ["第一行", "第二行", "第三行"], "tags": ["2 到 5 個標籤"], "type": "note|pitfall|learning|article|whiteboard|file 其中一個", "folder": "00_Inbox|10_Projects|20_Areas|30_Resources|40_Archive 其中一個", "transcript": "圖片或手寫內容的文字，沒有圖片就空字串"}`;
+
+/** 檢查 AI 回傳的欄位，不合規定的換成安全的預設值 */
+export function normalizeOrganized(o = {}) {
+  const pick = (v, list, def) => (list.includes(v) ? v : def);
+  return {
+    title: String(o.title || '').trim(),
+    summary: (Array.isArray(o.summary) ? o.summary : []).map(String).slice(0, 3),
+    tags: (Array.isArray(o.tags) ? o.tags : []).map((t) => String(t).replace(/^#/, '').trim()).filter(Boolean).slice(0, 5),
+    type: pick(o.type, ORGANIZE_SCHEMA.properties.type.enum, 'note'),
+    folder: pick(o.folder, ORGANIZE_SCHEMA.properties.folder.enum, '00_Inbox'),
+    transcript: String(o.transcript || ''),
+  };
 }
 
 function escapeAttr(s) { return String(s).replace(/[<>"&]/g, (ch) => ({ '<': '&lt;', '>': '&gt;', '"': '&quot;', '&': '&amp;' }[ch])); }
