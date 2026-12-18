@@ -19,3 +19,11 @@ test('firstSummary 優先用三行摘要', () => {
   assert.equal(firstSummary('> [!summary] 三行摘要\n> 1. 用 openssl 加密 token\n> 2. b\n\n## 內容\n其他'), '用 openssl 加密 token');
   assert.equal(firstSummary('# 標題\n\n第一段文字 [[別篇|連結]]'), '第一段文字 連結');
 });
+
+test('isNewsDoc 認得每日新聞', async () => {
+  const { isNewsDoc } = await import('../js/notes.js');
+  assert.equal(isNewsDoc({ type: 'news', path: 'x.md' }), true);
+  assert.equal(isNewsDoc({ type: '', path: '30_Resources/新聞/2026/12/2026-12-18 每日新聞.md' }), true);
+  assert.equal(isNewsDoc({ type: 'note', path: '30_Resources/新聞筆記.md' }), false);
+  assert.equal(isNewsDoc({ type: 'learning', path: '20_Areas/a.md' }), false);
+});

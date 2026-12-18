@@ -5,12 +5,13 @@ import { vault } from './vault.js';
 import { snippet, fuseHits } from './search.js';
 import { isFulltext } from './pdftext.js';
 import { aiEnabled, aiName, answer, searchKeywords } from './ai.js';
-import { sourceSite } from './notes.js';
+import { sourceSite, isNewsDoc } from './notes.js';
 import { speechSupported, createDictation, UNSUPPORTED_MSG } from './voice.js';
 import { loadSettings } from './store.js';
 
 const SUGGEST = ['我之前學過哪些 Python 的東西？', '有沒有踩坑紀錄跟 Nginx 有關？', '第二大腦的資料夾怎麼分？'];
 const STORE_KEY = 'sb.chats.v1';
+const NEWS_KEY = 'sb-chat-news';
 const MAX_CHATS = 40;
 
 // ---- 對話紀錄（存在這台裝置） ----
@@ -51,6 +52,11 @@ export function mountChat(root) {
   const micHint = h('span', { class: 'mic-hint', 'aria-live': 'polite' });
   const send = h('button', { class: 'composer-btn send', type: 'button', 'aria-label': '送出', title: '送出' }, '↑');
   const modeNote = h('span', { class: 'mode-note' });
+  // 每日新聞預設不拿來回答，勾了才一起找
+  const newsBox = h('input', { type: 'checkbox', class: 'news-check' });
+  try { newsBox.checked = localStorage.getItem(NEWS_KEY) === '1'; } catch { /* ignore */ }
+  newsBox.addEventListener('change', () => { try { localStorage.setItem(NEWS_KEY, newsBox.checked ? '1' : '0'); } catch { /* ignore */ } });
+  const newsToggle = h('label', { class: 'news-toggle', title: '勾選後，也會從每日新聞摘要裡找答案' }, newsBox, '包含新聞');
   const title = h('div', { class: 'chat-title' }, '新對話');
   const histBtn = h('button', { class: 'btn small', type: 'button', 'aria-expanded': 'false', title: '以前的對話' }, '🕘 對話紀錄');
   const newBtn = h('button', { class: 'btn small', type: 'button', title: '開始一段新對話' }, '＋ 新對話');
@@ -63,7 +69,7 @@ export function mountChat(root) {
 
   const composer = h('div', { class: 'composer' },
     input,
-    h('div', { class: 'composer-row' }, mic, micHint, modeNote, h('span', { class: 'grow' }), send));
+    h('div', { class: 'composer-row' }, mic, micHint, modeNote, h('span', { class: 'grow' }), newsToggle, send));
 
   // 寬的畫面：對話紀錄常駐在左側；窄的畫面（手機、右側開著原文時）：按「🕘 對話紀錄」才打開
   root.append(h('div', { class: 'chat-shell' },
@@ -336,9 +342,12 @@ export function mountChat(root) {
     try {
       await vault.load();
       // 追問時把上一題一起拿去搜尋，例如「那它的設定呢？」
-      let hits = vault.search(q, { limit: 8 });
+      // 沒勾「包含新聞」時，把每日新聞的段落排除
+      const withNews = newsBox.checked;
+      const find = (s) => (withNews ? vault.search(s, { limit: 8 }) : vault.search(s, { limit: 24 }).filter((x) => !isNewsDoc(x.doc)).slice(0, 8));
+      let hits = find(q);
       if (lastQuestion && hits.length < 3) {
-        const more = vault.search(`${lastQuestion} ${q}`, { limit: 8 });
+        const more = find(`${lastQuestion} ${q}`);
         const seen = new Set(hits.map((x) => x.doc.id));
         hits = hits.concat(more.filter((x) => !seen.has(x.doc.id))).slice(0, 8);
       }
@@ -349,7 +358,7 @@ export function mountChat(root) {
         if (signal.aborted) throw new Error('aborted');
         if (kw.length) {
           m.keywords = kw;
-          hits = fuseHits([hits, vault.search(kw.join(' '), { limit: 8 })]);
+          hits = fuseHits([hits, find(kw.join(' '))]);
         }
       }
       m.hits = packHits(hits);

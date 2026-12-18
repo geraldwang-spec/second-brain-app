@@ -29,7 +29,7 @@ export function mountUpload(root) {
 
   const text = h('textarea', { rows: 6, placeholder: '直接貼上文章、對話、踩坑紀錄或學習心得…' });
   const title = h('input', { type: 'text', placeholder: '留空會用檔名，或讓 AI 取標題' });
-  const type = h('select', {}, Object.entries(NOTE_TYPES).map(([k, v]) => h('option', { value: k }, v)));
+  const type = h('select', {}, Object.entries(NOTE_TYPES).filter(([k]) => k !== 'news').map(([k, v]) => h('option', { value: k }, v)));
   const folder = h('select', {}, FOLDERS.map((f) => h('option', { value: f }, f)));
   // 資料夾選單跟著書庫的類別（含自己新增的）更新
   const syncFolders = () => {

@@ -7,6 +7,7 @@ export const NOTE_TYPES = {
   article: '文章摘錄',
   whiteboard: '手寫白板',
   file: '上傳檔案',
+  news: '每日新聞',
 };
 
 export const FOLDERS = ['00_Inbox', '10_Projects', '20_Areas', '30_Resources', '40_Archive'];
@@ -18,6 +19,7 @@ const TYPE_SECTIONS = {
   article: ['## 重點摘錄', '## 我的想法'],
   whiteboard: ['## 白板'],
   file: ['## 檔案'],
+  news: ['## 社會', '## 經濟', '## 科技'],
 };
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -176,4 +178,9 @@ export function firstSummary(body) {
     if (t) return t.slice(0, 120);
   }
   return '';
+}
+
+/** 每日新聞（GitHub Actions 自動存的）：type 是 news，或放在「新聞」資料夾裡 */
+export function isNewsDoc(doc) {
+  return doc?.type === 'news' || /(^|\/)新聞\//.test(doc?.path || '');
 }
