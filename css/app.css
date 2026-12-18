@@ -272,3 +272,11 @@ label.check input { width: 20px; height: 20px; }
 .pick-list { margin: 0; padding-left: 4px; list-style: none; display: grid; gap: 4px; max-height: 200px; overflow-y: auto; }
 .warn-list { margin: 0; padding-left: 18px; color: var(--danger); font-size: 14px; display: grid; gap: 4px; }
 .save-dialog .row.end { justify-content: flex-end; }
+
+/* PDF 全文：一次一頁 */
+.ft-head p { margin: 0 0 4px; font-weight: 600; }
+.ft-head .md p { font-weight: 400; font-size: .9em; }
+.page-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0; }
+.page-nav .btn[disabled] { opacity: .4; pointer-events: none; }
+.ft-page { white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85em; line-height: 1.5; overflow-wrap: anywhere; }
+.ft-page .hl, mark.hl { background: #fff3bf; color: #1f2328; border-radius: 4px; }

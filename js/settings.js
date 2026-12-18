@@ -5,6 +5,8 @@ import { GitHub } from './github.js';
 import { vault } from './vault.js';
 import { MODELS, PROVIDERS, providerOf } from './ai.js';
 import { GEMINI_MODELS, DEFAULT_GEMINI_MODEL } from './gemini.js';
+import { pdfsWithoutFulltext, extractPdf, buildFulltext, fulltextPath, fulltextSection, attachFulltextToNote } from './pdftext.js';
+import { loadPdfjs } from './upload.js';
 
 export function mountSettings(root) {
   root.classList.add('pad');
@@ -72,6 +74,45 @@ export function mountSettings(root) {
     }
   } }, '儲存並測試連線');
 
+  // 以前上傳的 PDF 只存了前面一小段文字，這裡補上全文
+  const ftResult = h('p', { class: 'muted' });
+  const ftBtn = h('button', { class: 'btn', type: 'button', onclick: async () => {
+    ftBtn.disabled = true;
+    try {
+      if (!vault.configured()) throw new Error('請先連上 GitHub 筆記庫');
+      await vault.load(true);
+      const todo = pdfsWithoutFulltext(vault.files, vault.texts);
+      if (!todo.length) { ftResult.className = 'ok'; ftResult.textContent = '所有 PDF 都已經有全文了。'; return; }
+      const pdfjs = await loadPdfjs();
+      let done = 0;
+      for (const t of todo) {
+        const name = t.pdfPath.split('/').pop();
+        ftResult.className = 'muted';
+        ftResult.textContent = `（${done + 1}/${todo.length}）讀取 ${name}…`;
+        const r = await extractPdf(pdfjs, await vault.readBytes(t.pdfPath), { onProgress: (n, total) => { ftResult.textContent = `（${done + 1}/${todo.length}）讀取 ${name} 第 ${n} / ${total} 頁…`; } });
+        const ftPath = fulltextPath(t.pdfPath);
+        const pagesWithText = r.pages.filter((p) => p.text.trim()).length;
+        const note = await vault.readText(t.notePath);
+        const files = [{ path: t.notePath, content: attachFulltextToNote(note, fulltextSection({ ftPath, numPages: r.numPages, pagesWithText, truncated: r.truncated, lastPage: r.lastPage })) }];
+        if (pagesWithText) files.push({ path: ftPath, content: buildFulltext({ title: t.title, notePath: t.notePath, pdfPath: t.pdfPath, ...r }) });
+        ftResult.textContent = `（${done + 1}/${todo.length}）存檔 ${name}…`;
+        await vault.commit(files, `補上 PDF 全文：${name}`);
+        done++;
+      }
+      await vault.load(true);
+      ftResult.className = 'ok';
+      ftResult.textContent = `完成，${done} 份 PDF 補上了全文，現在對話可以搜尋它們的內容。`;
+    } catch (e) {
+      ftResult.className = 'error';
+      ftResult.textContent = `沒有完成：${e.message}`;
+    } finally { ftBtn.disabled = false; }
+  } }, '幫已上傳的 PDF 建立全文');
+  const ftCard = h('div', { class: 'card', style: 'margin-top:20px' },
+    h('h3', { style: 'margin-top:0' }, 'PDF 全文'),
+    h('p', { class: 'muted' }, '新上傳的 PDF 會讀完整份，全文另存在 _attachments/fulltext，對話會搜尋它。比較早上傳的 PDF 只存了前面一小段，按下面的按鈕可以補上全文，不用重新上傳。很大的 PDF 要讀一陣子，請讓這個頁面開著。'),
+    h('div', { class: 'row' }, ftBtn),
+    ftResult);
+
   root.append(
     h('h2', {}, '設定'),
     h('div', { class: 'card' },
@@ -97,6 +138,7 @@ export function mountSettings(root) {
     h('div', { class: 'row' }, saveBtn),
     result,
     voiceCard,
+    ftCard,
     h('div', { class: 'card', style: 'margin-top:20px' },
       h('h3', { style: 'margin-top:0' }, '資料與安全'),
       h('p', { class: 'muted' }, 'token 和金鑰只存在這台裝置的瀏覽器裡，網頁直接連到 GitHub 和 Anthropic，不經過其他伺服器。在公用電腦用完請按「清除這台裝置的設定」。'),

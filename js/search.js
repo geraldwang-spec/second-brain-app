@@ -46,7 +46,14 @@ export function chunkMarkdown(body, maxChars = 900) {
         for (const p of paras) {
           if ((cur + '\n\n' + p).length > maxChars && cur) { chunks.push({ heading, text: cur.trim(), line: start }); cur = ''; }
           if (p.length > maxChars) {
-            for (let i = 0; i < p.length; i += maxChars) chunks.push({ heading, text: p.slice(i, i + maxChars), line: start });
+            // 很長的段落（例如 PDF 一整頁）：照行切，不要切在字中間
+            let part = '';
+            for (const ln of p.split('\n')) {
+              if (part && (part + '\n' + ln).length > maxChars) { chunks.push({ heading, text: part, line: start }); part = ''; }
+              if (ln.length > maxChars) { for (let i = 0; i < ln.length; i += maxChars) chunks.push({ heading, text: ln.slice(i, i + maxChars), line: start }); }
+              else part += (part ? '\n' : '') + ln;
+            }
+            if (part.trim()) chunks.push({ heading, text: part.trim(), line: start });
           } else cur += (cur ? '\n\n' : '') + p;
         }
         if (cur.trim()) chunks.push({ heading, text: cur.trim(), line: start });
@@ -66,7 +73,7 @@ export function chunkMarkdown(body, maxChars = 900) {
 /** 由一篇筆記產生可索引的文件 */
 export function docsFromNote(path, text) {
   const { data, body } = parseFrontmatter(text);
-  const title = linkName(path);
+  const title = typeof data.title === 'string' && data.title.trim() ? data.title.trim() : linkName(path);
   const tags = Array.isArray(data.tags) ? data.tags : data.tags ? [data.tags] : [];
   const meta = { path, title, tags, type: data.type || '', status: data.status || '', created: data.created || '', source: Array.isArray(data.source) ? data.source.join(' ') : (data.source || '') };
   const chunks = chunkMarkdown(body);
@@ -134,4 +141,15 @@ export function snippet(text, query, len = 140) {
   if (pos < 0) return text.slice(0, len) + (text.length > len ? '…' : '');
   const start = Math.max(0, pos - Math.floor(len / 3));
   return (start > 0 ? '…' : '') + text.slice(start, start + len) + (start + len < text.length ? '…' : '');
+}
+
+/** 幾份搜尋結果合在一起（依名次加分），同一段只留一次 */
+export function fuseHits(lists, limit = 8) {
+  const score = new Map();
+  const byId = new Map();
+  for (const list of lists) list.forEach((x, rank) => {
+    byId.set(x.doc.id, byId.get(x.doc.id) || x);
+    score.set(x.doc.id, (score.get(x.doc.id) || 0) + 1 / (60 + rank));
+  });
+  return [...byId.values()].sort((a, b) => score.get(b.doc.id) - score.get(a.doc.id)).slice(0, limit);
 }

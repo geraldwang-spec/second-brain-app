@@ -5,6 +5,7 @@ import { NOTE_TYPES, FOLDERS, buildNote, noteFileName, attachmentName, parseTags
 import { aiEnabled, organize } from './ai.js';
 import { folderOptions } from './categories.js';
 import { bytesToBase64 } from './github.js';
+import { extractPdf, buildFulltext, fulltextPath, fulltextSection, isFulltext } from './pdftext.js';
 
 const MAX_FILE = 25 * 1024 * 1024;
 const IMAGE = /^image\/(png|jpe?g|gif|webp)$/;
@@ -116,7 +117,11 @@ export function mountUpload(root) {
       }
       for (const [i, f] of files.entries()) {
         status.textContent = `整理檔案 ${i + 1}/${files.length}：${f.name}…`;
-        drafts.push(await draftFromFile(f, { ...opts, title: files.length === 1 && !text.value.trim() ? opts.title : '' }));
+        const label = `整理檔案 ${i + 1}/${files.length}：${f.name}`;
+        drafts.push(await draftFromFile(f, {
+          ...opts, title: files.length === 1 && !text.value.trim() ? opts.title : '',
+          progress: (n, total) => { status.textContent = `${label}（讀取 PDF 第 ${n} / ${total} 頁）…`; },
+        }));
       }
       renderPreview();
       status.textContent = '確認內容後按「存到筆記庫」。預覽裡的文字都可以直接修改。';
@@ -136,6 +141,7 @@ export function mountUpload(root) {
       return h('div', { class: 'card preview-note' },
         h('div', { class: 'field' }, h('label', {}, '筆記位置'), pathInput),
         d.attachments.length ? h('p', { class: 'muted' }, `附件：${d.attachments.map((a) => a.path).join('、')}`) : null,
+        d.pdf?.pages.length ? h('p', { class: 'muted' }, `PDF 全文：讀到 ${d.pdf.pages.length} 頁有文字（共 ${d.pdf.numPages} 頁），會另外存成 ${fulltextPath(d.pdf.pdfPath)}，對話查詢會搜尋全文。`) : null,
         ta);
     }));
   }
@@ -151,10 +157,14 @@ export function mountUpload(root) {
         if (vault.exists(p) || out.some((x) => x.path === p)) p = p.replace(/\.md$/, ` ${Date.now() % 100000}.md`);
         out.push({ path: p, content: d.md });
         for (const a of d.attachments) out.push({ path: a.path, content: a.bytes });
+        if (d.pdf?.pages.length) {
+          const title = linkName(p).replace(/^\d{4}-\d{2}-\d{2}(?:-\d{6})?\s+/, '');
+          out.push({ path: fulltextPath(d.pdf.pdfPath), content: buildFulltext({ title, notePath: p, ...d.pdf }) });
+        }
       }
-      await vault.commit(out, `新增筆記：${out.filter((f) => f.path.endsWith('.md')).map((f) => linkName(f.path)).join('、')}`.slice(0, 200));
+      await vault.commit(out, `新增筆記：${out.filter((f) => f.path.endsWith('.md') && !isFulltext(f.path)).map((f) => linkName(f.path)).join('、')}`.slice(0, 200));
       toast(`已存進筆記庫（${drafts.length} 篇）`);
-      status.textContent = `已存：${out.filter((f) => f.path.endsWith('.md')).map((f) => f.path).join('、')}`;
+      status.textContent = `已存：${out.filter((f) => f.path.endsWith('.md') && !isFulltext(f.path)).map((f) => f.path).join('、')}`;
       files = []; drafts = []; renderList(); previewBox.replaceChildren(); save.hidden = true;
       text.value = ''; title.value = ''; tags.value = ''; source.value = '';
     } catch (e) {
@@ -184,13 +194,13 @@ async function aiMeta(opts, payload) {
   catch (e) { toast(`AI 整理失敗，改用手動欄位：${e.message}`, 5000); return null; }
 }
 
-function finalize({ opts, meta, defaultTitle, body, summary = [], attachments = [] }) {
+function finalize({ opts, meta, defaultTitle, body, summary = [], attachments = [], relatedHint = '' }) {
   const t = safeTitle(opts.title || meta?.title || defaultTitle);
   const folder = opts.folder !== '00_Inbox' ? opts.folder : (meta?.folder || '00_Inbox');
   const type = opts.type !== 'note' ? opts.type : (meta?.type || opts.type);
   const tagList = [...new Set([...opts.tags, ...(meta?.tags || [])])];
   const sum = meta?.summary?.length ? meta.summary : summary;
-  const md = buildNote({ type, tags: tagList, source: opts.source, summary: sum, body, related: relatedNotes(`${t} ${sum.join(' ')} ${body.slice(0, 300)}`) });
+  const md = buildNote({ type, tags: tagList, source: opts.source, summary: sum, body, related: relatedNotes(`${t} ${sum.join(' ')} ${relatedHint || body.slice(0, 300)}`) });
   return { notePath: `${folder}/${noteFileName(t)}`, md, attachments };
 }
 
@@ -232,12 +242,14 @@ async function draftFromFile(file, opts) {
   }
 
   if (ext === 'pdf' || file.type === 'application/pdf') {
-    let extracted = '';
-    try { extracted = await pdfText(bytes); } catch { /* 掃描檔或加密 PDF 讀不到文字 */ }
-    const meta = await aiMeta(opts, { text: extracted, hint: `PDF 檔名：${name}` });
-    let body = `## 檔案\n![[${attName}]]`;
-    body += extracted ? `\n\n## 原文擷取\n${extracted}` : '\n\n（這個 PDF 讀不到文字，可能是掃描檔。）';
-    return finalize({ opts: { ...opts, type: opts.type === 'note' ? 'file' : opts.type }, meta, defaultTitle: base, body, attachments });
+    let r = { pages: [], numPages: 0, truncated: false, lastPage: 0 };
+    try { r = await extractPdf(await loadPdfjs(), bytes, { onProgress: opts.progress }); } catch { /* 加密或壞掉的 PDF 讀不到文字 */ }
+    const text = r.pages.map((p) => `### 第 ${p.n} 頁\n${p.text}`).join('\n\n');
+    const meta = await aiMeta(opts, { text, hint: `PDF 檔名：${name}，共 ${r.numPages} 頁` });
+    const ftPath = fulltextPath(attPath);
+    const body = `## 檔案\n![[${attName}]]\n\n${fulltextSection({ ftPath, numPages: r.numPages, pagesWithText: r.pages.length, truncated: r.truncated, lastPage: r.lastPage })}`;
+    const d = finalize({ opts: { ...opts, type: opts.type === 'note' ? 'file' : opts.type }, meta, defaultTitle: base, body, attachments, relatedHint: text.slice(0, 300) });
+    return { ...d, pdf: { ...r, pdfPath: attPath } };
   }
 
   const body = `## 檔案\n![[${attName}]]\n\n（原始檔案：${name}）`;
@@ -262,22 +274,14 @@ async function shrinkForAi(file, bytes) {
 }
 
 let pdfjs = null;
-async function pdfText(bytes, maxChars = 40000) {
+async function loadPdfjs() {
   if (!pdfjs) {
     pdfjs = await import('../vendor/pdf.min.mjs');
     pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.mjs', import.meta.url).href;
   }
-  const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
-  let out = '';
-  for (let p = 1; p <= doc.numPages && out.length < maxChars; p++) {
-    const page = await doc.getPage(p);
-    const tc = await page.getTextContent();
-    let line = '';
-    for (const it of tc.items) { line += it.str; if (it.hasEOL) line += '\n'; }
-    out += `\n\n### 第 ${p} 頁\n${line.trim()}`;
-  }
-  return out.trim().slice(0, maxChars);
+  return pdfjs;
 }
+export { loadPdfjs };
 
 function firstLine(s) {
   return (String(s).split('\n').find((l) => l.trim()) || '未命名').replace(/^#+\s*/, '').trim().slice(0, 30);

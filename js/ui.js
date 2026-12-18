@@ -4,6 +4,7 @@ import DOMPurify from '../vendor/purify.es.mjs';
 import { parseFrontmatter, sourceSite } from './notes.js';
 import { vault } from './vault.js';
 import { loadSettings } from './store.js';
+import { splitPages, findPage } from './pdftext.js';
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -225,6 +226,7 @@ export async function openNote(path, highlight = '') {
   try {
     const text = await vault.readText(path);
     const { data, body: md } = parseFrontmatter(text);
+    if (data.type === 'fulltext') { showFulltext(body, path, data, md, highlight); return; }
     const fm = Object.entries(data).filter(([, v]) => v && (!Array.isArray(v) || v.length))
       .map(([k, v]) => `<span class="badge">${esc(k)}: ${esc(Array.isArray(v) ? v.join(', ') : v)}</span>`).join('');
     body.innerHTML = (fm ? `<div class="fm">${fm}</div>` : '') + renderMarkdown(md);
@@ -236,6 +238,52 @@ export async function openNote(path, highlight = '') {
   } catch (e) {
     body.innerHTML = `<p class="error">${esc(e.message)}</p>`;
   }
+}
+
+/** PDF 全文很長，一次只顯示一頁，可以往前往後翻 */
+const pageCache = new Map();
+function showFulltext(body, path, data, md, highlight) {
+  let pages = pageCache.get(path);
+  if (!pages || pages.md !== md) { pages = splitPages(md); pages.md = md; pageCache.set(path, pages); }
+  if (!pages.length) { body.innerHTML = renderMarkdown(md); hydrate(body); return; }
+  const title = String(data.title || path).replace(/（PDF 全文）$/, '');
+  let i = Math.max(0, pages.indexOf(findPage(pages, highlight)));
+  const show = () => {
+    const p = pages[i];
+    const nav = () => h('div', { class: 'page-nav' },
+      h('button', { type: 'button', class: 'btn', disabled: i === 0 ? '' : null, onclick: () => { i--; show(); } }, '◀ 上一頁'),
+      h('span', { class: 'muted' }, `第 ${p.n} 頁（共 ${data.pages || pages.length} 頁）`),
+      h('button', { type: 'button', class: 'btn', disabled: i >= pages.length - 1 ? '' : null, onclick: () => { i++; show(); } }, '下一頁 ▶'));
+    body.innerHTML = '';
+    const head = h('div', { class: 'ft-head' }, h('p', {}, `📄《${title}》PDF 全文`));
+    const links = h('div', { class: 'md' });
+    links.innerHTML = renderMarkdown([data.note && `原筆記：${data.note}`, data.file && `PDF 檔：${data.file}`].filter(Boolean).join('　'));
+    head.append(links);
+    const page = h('div', { class: 'ft-page' });
+    page.textContent = p.text || '（這一頁沒有文字）';
+    body.append(head, nav(), page, nav());
+    hydrate(head);
+    if (highlight) markInPage(page, highlight);
+    body.closest('article')?.scrollTo?.(0, 0);
+  };
+  show();
+}
+
+/** 在純文字頁面裡標出那一段 */
+function markInPage(page, text) {
+  const probe = String(text).replace(/\s+/g, ' ').trim().slice(0, 40);
+  const raw = page.textContent;
+  const flat = raw.replace(/\s+/g, ' ');
+  const at = flat.indexOf(probe);
+  if (at < 0 || !probe) return;
+  // 把壓縮空白後的位置換回原文位置
+  let k = 0; let j = 0;
+  while (j < raw.length && k < at) { if (/\s/.test(raw[j])) { while (j < raw.length && /\s/.test(raw[j])) j++; k++; } else { j++; k++; } }
+  const end = Math.min(raw.length, j + String(text).trim().length);
+  page.textContent = '';
+  const mark = h('mark', { class: 'hl' }, raw.slice(j, end));
+  page.append(raw.slice(0, j), mark, raw.slice(end));
+  mark.scrollIntoView?.({ block: 'center' });
 }
 
 /** 找到段落開頭的文字並捲動過去 */

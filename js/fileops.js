@@ -2,6 +2,8 @@
 // Obsidian 用檔名找 [[筆記]] 和 ![[圖片]]，檔名不變的話搬到別的類別連結也不會壞；
 // 只有用「完整路徑」寫的連結（[[類別/筆記]]、[文字](類別/筆記.md)）需要跟著改。
 
+import { isFulltext, fulltextPath } from './pdftext.js';
+
 export const WB_DIR = '_attachments/whiteboards';
 
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -126,14 +128,19 @@ export function whiteboardDataFor(files, notePath) {
  */
 export function planRemoval(files, texts, paths) {
   const del = new Set(paths);
-  const links = paths.map((p) => ({ path: p, from: backlinks(files, texts, p, del) }));
+  // PDF 全文是附屬檔，不算「別的筆記連到這裡」
+  const skip = new Set([...del, ...files.map((f) => f.path).filter(isFulltext)]);
+  const links = paths.map((p) => ({ path: p, from: backlinks(files, texts, p, skip) }));
   const att = new Map();
   for (const p of paths) {
     if (!isNote(p)) continue;
     for (const target of linkTargets(texts.get(p) || '')) {
       const r = resolveTarget(files, target);
       if (!r || del.has(r) || isNote(r) || att.has(r)) continue;
-      att.set(r, { path: r, sharedBy: backlinks(files, texts, r, del) });
+      const sharedBy = backlinks(files, texts, r, skip);
+      att.set(r, { path: r, sharedBy });
+      const ft = /\.pdf$/i.test(r) ? fulltextPath(r) : '';
+      if (ft && !del.has(ft) && !att.has(ft) && files.some((f) => f.path === ft)) att.set(ft, { path: ft, sharedBy });
     }
     const wb = whiteboardDataFor(files, p);
     if (wb && !del.has(wb) && !att.has(wb)) {

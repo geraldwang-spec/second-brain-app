@@ -74,8 +74,8 @@ export class Gemini {
     };
   }
 
-  async generate(opts) {
-    const res = await this.post('generateContent', this.body(opts));
+  async generate(opts, signal) {
+    const res = await this.post('generateContent', this.body(opts), '', signal);
     return textFromResponse(await res.json());
   }
 

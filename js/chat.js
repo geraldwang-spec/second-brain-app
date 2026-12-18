@@ -2,8 +2,9 @@
 // 對話紀錄存在這台裝置（瀏覽器的 localStorage），可以開新對話、切換或刪除舊對話。
 import { h, renderMarkdown, hydrate, openNote, toast } from './ui.js';
 import { vault } from './vault.js';
-import { snippet } from './search.js';
-import { aiEnabled, aiName, answer } from './ai.js';
+import { snippet, fuseHits } from './search.js';
+import { isFulltext } from './pdftext.js';
+import { aiEnabled, aiName, answer, searchKeywords } from './ai.js';
 import { sourceSite } from './notes.js';
 import { speechSupported, createDictation, UNSUPPORTED_MSG } from './voice.js';
 import { loadSettings } from './store.js';
@@ -24,7 +25,9 @@ function saveChats(list) {
   }
 }
 /** 出處只存需要的欄位，避免紀錄太大 */
-const packHits = (hits) => hits.map((x) => ({ path: x.doc.path, heading: x.doc.heading || '', text: String(x.doc.text || '').slice(0, 1500), source: x.doc.source || '' }));
+const packHits = (hits) => hits.map((x) => ({ path: x.doc.path, title: x.doc.title || '', type: x.doc.type || '', heading: x.doc.heading || '', text: String(x.doc.text || '').slice(0, 1500), source: x.doc.source || '' }));
+
+const CJK_RE = /[\u3400-\u9fff]/;
 const unpackHits = (list = []) => list.map((d) => ({ doc: d }));
 const newChat = () => ({ id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, title: '', updated: Date.now(), messages: [] });
 
@@ -264,7 +267,7 @@ export function mountChat(root) {
     }
     if (m.stopped) md.append(h('p', { class: 'muted small' }, '（已停止）'));
     box.querySelectorAll('.sources, .msg-actions').forEach((x) => x.remove());
-    if (!m.error && (m.mode === 'search' ? hits.length : !m.stopped || m.text)) box.append(sourceList(hits, q, m.mode === 'search' ? null : usedRefs(m.text || '')));
+    if (!m.error && (m.mode === 'search' ? hits.length : !m.stopped || m.text)) box.append(sourceList(hits, m.keywords?.length ? `${q} ${m.keywords.join(' ')}` : q, m.mode === 'search' ? null : usedRefs(m.text || '')));
     const acts = h('div', { class: 'msg-actions' });
     if (m.text) acts.append(h('button', { type: 'button', class: 'act', title: '複製回答', onclick: () => copy(m.text) }, '📋 複製'));
     if (isLast) acts.append(h('button', { type: 'button', class: 'act retry', title: '重新回答這一題', onclick: () => retry() }, '↻ 重新回答'));
@@ -333,6 +336,16 @@ export function mountChat(root) {
         const seen = new Set(hits.map((x) => x.doc.id));
         hits = hits.concat(more.filter((x) => !seen.has(x.doc.id))).slice(0, 8);
       }
+      // 中文問題請 AI 補上英文關鍵字，才找得到英文手冊、PDF 全文
+      if (m.mode === 'ai' && CJK_RE.test(q)) {
+        md.textContent = '找關鍵字中…';
+        const kw = await searchKeywords({ question: q, history: prior, signal });
+        if (signal.aborted) throw new Error('aborted');
+        if (kw.length) {
+          m.keywords = kw;
+          hits = fuseHits([hits, vault.search(kw.join(' '), { limit: 8 })]);
+        }
+      }
       m.hits = packHits(hits);
       if (signal.aborted) throw new Error('aborted');
 
@@ -396,9 +409,15 @@ function sourceList(hits, q, used) {
     items.map(({ x, n }) => h('button', { class: 'src', type: 'button', onclick: () => openNote(x.doc.path, x.doc.text) },
       h('span', { class: 'n' }, `[${n}]`),
       h('span', {},
-        h('span', { class: 'p' }, x.doc.path + (x.doc.heading ? ` › ${x.doc.heading}` : '')),
+        h('span', { class: 'p' }, srcLabel(x.doc)),
         siteTag(x.doc.source),
         h('span', { class: 's' }, snippet(x.doc.text, q))))));
+}
+
+/** 出處標題：PDF 全文顯示「📄 書名 › 第 N 頁」，其他顯示檔案路徑 */
+function srcLabel(d) {
+  if (d.type === 'fulltext' || isFulltext(d.path)) return `📄 ${String(d.title || d.path).replace(/（PDF 全文）$/, '')}${d.heading ? ` › ${d.heading}` : ''}`;
+  return d.path + (d.heading ? ` › ${d.heading}` : '');
 }
 
 /** 筆記的 source 是網址時，標出是從哪個網站來的 */
