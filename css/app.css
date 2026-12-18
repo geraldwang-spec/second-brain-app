@@ -297,3 +297,9 @@ label.check input { width: 20px; height: 20px; }
 .page-nav .btn[disabled] { opacity: .4; pointer-events: none; }
 .ft-page { white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85em; line-height: 1.5; overflow-wrap: anywhere; }
 .ft-page .hl, mark.hl { background: #fff3bf; color: #1f2328; border-radius: 4px; }
+
+/* 點引用編號：捲到那段並標示 */
+.md .hl { box-shadow: -6px 0 0 #fff3bf, 6px 0 0 #fff3bf; scroll-margin-top: 16px; }
+.md li.hl, .md td.hl, .md th.hl { box-shadow: none; }
+mark.hl { scroll-margin-top: 48px; padding: 1px 0; }
+.hl-miss { font-size: .9em; padding: 6px 10px; border-left: 3px solid var(--border, #d0d7de); margin: 0 0 10px; }

@@ -5,6 +5,7 @@ import { parseFrontmatter, sourceSite } from './notes.js';
 import { vault } from './vault.js';
 import { loadSettings } from './store.js';
 import { splitPages, findPage } from './pdftext.js';
+import { findRange, matchBlocks, pageOfHeading } from './locate.js';
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -212,7 +213,10 @@ export function openImage(path) {
   return viewer.show(path);
 }
 
-/** 打開筆記檢視視窗，highlight 是要標示的段落文字 */
+/**
+ * 打開筆記檢視視窗。highlight 是要捲過去並標示的那段：
+ * 可以是文字，或是搜尋結果的 { text, heading }（點回答裡的引用編號時用）
+ */
 export async function openNote(path, highlight = '') {
   const dlg = document.getElementById('note-dialog');
   const body = document.getElementById('note-body');
@@ -226,7 +230,8 @@ export async function openNote(path, highlight = '') {
   try {
     const text = await vault.readText(path);
     const { data, body: md } = parseFrontmatter(text);
-    if (data.type === 'fulltext') { showFulltext(body, path, data, md, highlight); return; }
+    const hl = typeof highlight === 'string' ? { text: highlight, heading: '' } : { text: highlight?.text || '', heading: highlight?.heading || '' };
+    if (data.type === 'fulltext') { showFulltext(body, path, data, md, hl); return; }
     const fm = Object.entries(data).filter(([, v]) => v && (!Array.isArray(v) || v.length))
       .map(([k, v]) => `<span class="badge">${esc(k)}: ${esc(Array.isArray(v) ? v.join(', ') : v)}</span>`).join('');
     body.innerHTML = (fm ? `<div class="fm">${fm}</div>` : '') + renderMarkdown(md);
@@ -234,7 +239,7 @@ export async function openNote(path, highlight = '') {
     if (src) body.prepend(h('p', { class: 'note-src' }, '🌐 這篇資料來自 ',
       h('a', { href: src.url, target: '_blank', rel: 'noopener noreferrer' }, src.site), '（點開看原始網頁）'));
     hydrate(body);
-    if (highlight) markText(body, highlight);
+    if (hl.text) markBlocks(body, hl);
   } catch (e) {
     body.innerHTML = `<p class="error">${esc(e.message)}</p>`;
   }
@@ -242,12 +247,16 @@ export async function openNote(path, highlight = '') {
 
 /** PDF 全文很長，一次只顯示一頁，可以往前往後翻 */
 const pageCache = new Map();
-function showFulltext(body, path, data, md, highlight) {
+function showFulltext(body, path, data, md, hl) {
   let pages = pageCache.get(path);
   if (!pages || pages.md !== md) { pages = splitPages(md); pages.md = md; pageCache.set(path, pages); }
   if (!pages.length) { body.innerHTML = renderMarkdown(md); hydrate(body); return; }
   const title = String(data.title || path).replace(/（PDF 全文）$/, '');
-  let i = Math.max(0, pages.indexOf(findPage(pages, highlight)));
+  // 引用那段的小標就是「第 N 頁」，直接跳過去；沒有才用文字找
+  const want = pageOfHeading(hl.heading);
+  let i = want != null ? pages.findIndex((p) => p.n === want) : -1;
+  if (i < 0 || (hl.text && !findRange(pages[i].text, hl.text))) i = Math.max(0, pages.indexOf(findPage(pages, hl.text)));
+  const markAt = i;
   const show = () => {
     const p = pages[i];
     const nav = () => h('div', { class: 'page-nav' },
@@ -263,41 +272,43 @@ function showFulltext(body, path, data, md, highlight) {
     page.textContent = p.text || '（這一頁沒有文字）';
     body.append(head, nav(), page, nav());
     hydrate(head);
-    if (highlight) markInPage(page, highlight);
     body.closest('article')?.scrollTo?.(0, 0);
+    // 只在引用的那一頁標示；翻到別頁就不標
+    if (hl.text && i === markAt && !markInPage(page, hl.text)) body.insertBefore(missNote('這一頁找不到引用的那段文字，可能 PDF 全文重新讀過。'), page);
   };
   show();
 }
 
-/** 在純文字頁面裡標出那一段 */
+/** 在純文字頁面裡標出引用的那一段，捲過去；找不到回傳 false */
 function markInPage(page, text) {
-  const probe = String(text).replace(/\s+/g, ' ').trim().slice(0, 40);
   const raw = page.textContent;
-  const flat = raw.replace(/\s+/g, ' ');
-  const at = flat.indexOf(probe);
-  if (at < 0 || !probe) return;
-  // 把壓縮空白後的位置換回原文位置
-  let k = 0; let j = 0;
-  while (j < raw.length && k < at) { if (/\s/.test(raw[j])) { while (j < raw.length && /\s/.test(raw[j])) j++; k++; } else { j++; k++; } }
-  const end = Math.min(raw.length, j + String(text).trim().length);
+  const r = findRange(raw, text);
+  if (!r) return false;
+  const mark = h('mark', { class: 'hl' }, raw.slice(r.start, r.end));
   page.textContent = '';
-  const mark = h('mark', { class: 'hl' }, raw.slice(j, end));
-  page.append(raw.slice(0, j), mark, raw.slice(end));
-  mark.scrollIntoView?.({ block: 'center' });
+  page.append(raw.slice(0, r.start), mark, raw.slice(r.end));
+  reveal(mark);
+  return true;
 }
 
-/** 找到段落開頭的文字並捲動過去 */
-function markText(root, text) {
-  const probe = text.replace(/[#>*`\-[\]!]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 24);
-  if (!probe) return;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-  let best = null;
-  while (walker.nextNode()) {
-    const el = walker.currentNode;
-    if (!/^(P|LI|PRE|BLOCKQUOTE|TD|H[1-6])$/.test(el.tagName)) continue;
-    if (el.textContent.replace(/\s+/g, ' ').includes(probe.slice(0, 12))) { best = el; break; }
-  }
-  if (best) { best.classList.add('hl'); best.scrollIntoView({ block: 'center' }); }
+const BLOCKS = 'p, li, pre, blockquote, td, th, h1, h2, h3, h4, h5, h6, dd, dt';
+
+/** 在筆記畫面裡標出引用的那幾段，捲到第一段 */
+function markBlocks(root, hl) {
+  // 只取最內層的段落，例如清單項目裡又有段落時取裡面那個
+  const els = [...root.querySelectorAll(BLOCKS)].filter((el) => !el.querySelector(BLOCKS) && !el.closest('.fm, .note-src'));
+  const { first, marks } = matchBlocks(els.map((el) => el.textContent), hl.text, hl.heading, (i) => /^H[1-6]$/.test(els[i].tagName));
+  marks.forEach((k) => els[k].classList.add('hl'));
+  if (first >= 0) reveal(els[first]);
+  if (!marks.length) root.prepend(missNote('找不到引用的那段，可能筆記改過了。'));
+}
+
+function missNote(msg) { return h('p', { class: 'hl-miss muted' }, msg); }
+
+/** 等面板排好版再捲，不然手機的彈出視窗會捲錯位置 */
+function reveal(el) {
+  const go = () => el.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => requestAnimationFrame(go)) : go();
 }
 
 /** 平板橫放和電腦（寬度 900px 以上）用右側面板，手機用全螢幕彈出視窗 */

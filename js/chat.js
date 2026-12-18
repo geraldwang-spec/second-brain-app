@@ -411,7 +411,7 @@ function wireCites(box, hits) {
   box.querySelectorAll('a.cite').forEach((a) => a.addEventListener('click', (e) => {
     e.preventDefault();
     const hit = hits[+a.dataset.ref - 1];
-    if (hit) openNote(hit.doc.path, hit.doc.text);
+    if (hit) openNote(hit.doc.path, { text: hit.doc.text, heading: hit.doc.heading });
   }));
 }
 
@@ -421,7 +421,7 @@ function sourceList(hits, q, used) {
   if (!items.length) return h('div', { class: 'sources' }, h('span', { class: 'label' }, '這個回答沒有引用到筆記。'));
   return h('div', { class: 'sources' },
     h('span', { class: 'label' }, '出處'),
-    items.map(({ x, n }) => h('button', { class: 'src', type: 'button', onclick: () => openNote(x.doc.path, x.doc.text) },
+    items.map(({ x, n }) => h('button', { class: 'src', type: 'button', onclick: () => openNote(x.doc.path, { text: x.doc.text, heading: x.doc.heading }) },
       h('span', { class: 'n' }, `[${n}]`),
       h('span', {},
         h('span', { class: 'p' }, srcLabel(x.doc)),
