@@ -24,6 +24,7 @@ test('isNewsDoc 認得每日新聞', async () => {
   const { isNewsDoc } = await import('../js/notes.js');
   assert.equal(isNewsDoc({ type: 'news', path: 'x.md' }), true);
   assert.equal(isNewsDoc({ type: '', path: '30_Resources/新聞/2026/12/2026-12-18 每日新聞.md' }), true);
+  assert.equal(isNewsDoc({ type: '', path: '40_Archive/新聞/2026/11/2026-11-30 每日新聞.md' }), true);
   assert.equal(isNewsDoc({ type: 'note', path: '30_Resources/新聞筆記.md' }), false);
   assert.equal(isNewsDoc({ type: 'learning', path: '20_Areas/a.md' }), false);
 });
