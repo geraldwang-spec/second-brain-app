@@ -27,6 +27,7 @@ export function toContents(turns) {
     role: t.role === 'assistant' ? 'model' : 'user',
     parts: [
       ...(t.image ? [{ inline_data: { mime_type: t.image.mime, data: t.image.data } }] : []),
+      ...(t.fileUri ? [{ file_data: { file_uri: t.fileUri } }] : []),
       { text: t.text },
     ],
   }));
@@ -66,10 +67,11 @@ export class Gemini {
     return res;
   }
 
-  body({ system, turns, maxTokens = 8000 }) {
+  body({ system, turns, maxTokens = 8000, tools }) {
     return {
       ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
       contents: toContents(turns),
+      ...(tools?.length ? { tools } : {}),
       generationConfig: { maxOutputTokens: maxTokens },
     };
   }
@@ -77,6 +79,14 @@ export class Gemini {
   async generate(opts, signal) {
     const res = await this.post('generateContent', this.body(opts), '', signal);
     return textFromResponse(await res.json());
+  }
+
+  /** 和 generate 一樣，另外回傳讀網址工具的結果：{ text, urls: [{ url, status }] } */
+  async generateFull(opts, signal) {
+    const res = await this.post('generateContent', this.body(opts), '', signal);
+    const j = await res.json();
+    const urls = (j?.candidates?.[0]?.urlContextMetadata?.urlMetadata || []).map((m) => ({ url: m.retrievedUrl || '', status: String(m.urlRetrievalStatus || '') }));
+    return { text: textFromResponse(j), urls };
   }
 
   /** 串流回覆，onText 收到每一小段文字；回傳完整文字 */

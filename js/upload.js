@@ -1,8 +1,9 @@
 // 上傳資料：檔案（圖片、PDF、Markdown、文字檔、其他）或直接貼上的文字，整理成符合模板的筆記後存進筆記庫。
 import { h, toast } from './ui.js';
 import { vault } from './vault.js';
-import { NOTE_TYPES, FOLDERS, buildNote, noteFileName, attachmentName, parseTags, parseFrontmatter, linkName, safeTitle } from './notes.js';
-import { aiEnabled, organize } from './ai.js';
+import { NOTE_TYPES, FOLDERS, buildNote, noteFileName, attachmentName, parseTags, parseFrontmatter, linkName, safeTitle, sourceSite } from './notes.js';
+import { aiEnabled, organize, readUrl, providerOf } from './ai.js';
+import { parseUrls, classifyUrl, unreachableReason, fetchDirect, htmlToArticle, textLength, downloadImages, useLocalImages, buildWebBody } from './webpage.js';
 import { folderOptions } from './categories.js';
 import { bytesToBase64 } from './github.js';
 import { extractPdf, buildFulltext, fulltextPath, fulltextSection, isFulltext } from './pdftext.js';
@@ -48,8 +49,22 @@ export function mountUpload(root) {
   const save = h('button', { class: 'btn primary', type: 'button', hidden: true }, '存到筆記庫');
   const status = h('p', { class: 'muted' });
 
+  // 貼網址：讀網頁內容自動整理成筆記
+  const urlInput = h('input', { type: 'url', inputmode: 'url', autocomplete: 'off', placeholder: '貼上網址，例如 https://…（可一次貼多個，用空白分開）' });
+  const urlBtn = h('button', { class: 'btn primary', type: 'button' }, '讀取網址');
+  const autoSave = h('input', { type: 'checkbox', id: 'url-autosave' });
+  autoSave.checked = localStorage.getItem('sb-url-autosave') === '1';
+  autoSave.addEventListener('change', () => localStorage.setItem('sb-url-autosave', autoSave.checked ? '1' : '0'));
+  const urlStatus = h('p', { class: 'muted' });
+  const urlProblems = h('ul', { class: 'url-problems' });
+
   root.append(
     h('h2', {}, '上傳資料'),
+    h('div', { class: 'card' },
+      h('div', { class: 'field' }, h('label', {}, '從網址做筆記'), h('div', { class: 'row url-row' }, urlInput, urlBtn)),
+      h('div', { class: 'row' }, autoSave, h('label', { for: 'url-autosave' }, ' 讀好後直接存到筆記庫（不先看預覽）')),
+      h('p', { class: 'muted' }, '貼上就會開始讀。網站允許時直接存原文和圖片原檔；不允許時由 AI 讀網頁再整理（要先在「設定」加 Gemini 或 Claude 金鑰）。影片只存連結。'),
+      urlStatus, urlProblems),
     h('div', { class: 'card' }, drop),
     h('div', { class: 'card' },
       h('div', { class: 'field' }, h('label', {}, '或直接貼上文字'), text),
@@ -97,8 +112,55 @@ export function mountUpload(root) {
     if (imgs.length) { e.preventDefault(); addFiles(imgs); toast('已加入貼上的圖片'); }
   });
 
+  let urlBusy = false;
+  async function runUrls() {
+    const urls = parseUrls(urlInput.value);
+    if (!urls.length) { toast('請貼上 http 或 https 開頭的網址'); return; }
+    if (urlBusy) return;
+    if (!vault.configured()) { toast('請先到「設定」連上 GitHub 筆記庫'); location.hash = '#settings'; return; }
+    urlBusy = true; urlBtn.disabled = true; prepare.disabled = true; save.hidden = true;
+    previewBox.replaceChildren(); urlProblems.replaceChildren();
+    try {
+      urlStatus.textContent = '讀取筆記庫…';
+      await vault.load().catch(() => {});
+      drafts = [];
+      const problems = [];
+      const opts = { title: urls.length === 1 ? title.value.trim() : '', type: type.value, folder: folder.value, tags: parseTags(tags.value), ai: useAI.checked && aiEnabled() };
+      for (const [i, url] of urls.entries()) {
+        const label = `讀取網址 ${i + 1}/${urls.length}：${sourceSite(url)?.site || url}`;
+        const r = await draftFromUrl(url, opts, (msg) => { urlStatus.textContent = `${label}（${msg}）…`; });
+        drafts.push(r.draft);
+        if (r.problem) problems.push({ url, text: r.problem });
+      }
+      urlProblems.replaceChildren(...problems.map((p) => h('li', {}, h('a', { href: p.url, target: '_blank', rel: 'noopener noreferrer' }, sourceSite(p.url)?.site || p.url), `：${p.text}`)));
+      urlInput.value = '';
+      renderPreview();
+      if (autoSave.checked) {
+        urlStatus.textContent = '';
+        await doSave();
+      } else {
+        urlStatus.textContent = problems.length === drafts.length ? '只存得到連結，確認後按「存到筆記庫」。' : '確認內容後按「存到筆記庫」。預覽裡的文字都可以直接修改。';
+        save.hidden = false;
+        save.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+      }
+    } catch (e) {
+      urlStatus.textContent = '';
+      toast(e.message, 6000);
+    } finally { urlBusy = false; urlBtn.disabled = false; prepare.disabled = false; }
+  }
+  urlBtn.addEventListener('click', runUrls);
+  urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runUrls(); } });
+  urlInput.addEventListener('paste', () => setTimeout(() => { if (parseUrls(urlInput.value).length) runUrls(); }, 0));
+
   prepare.addEventListener('click', async () => {
     if (!files.length && !text.value.trim()) { toast('請先選檔案或貼上文字'); return; }
+    // 文字框裡只有網址：當成「從網址做筆記」
+    if (!files.length && parseUrls(text.value).length) {
+      urlInput.value = parseUrls(text.value).join(' ');
+      text.value = '';
+      runUrls();
+      return;
+    }
     if (!vault.configured()) { toast('請先到「設定」連上 GitHub 筆記庫'); location.hash = '#settings'; return; }
     prepare.disabled = true; save.hidden = true; previewBox.replaceChildren();
     try {
@@ -146,7 +208,8 @@ export function mountUpload(root) {
     }));
   }
 
-  save.addEventListener('click', async () => {
+  save.addEventListener('click', () => doSave());
+  async function doSave() {
     save.disabled = true;
     status.textContent = '存檔中…';
     try {
@@ -169,9 +232,84 @@ export function mountUpload(root) {
       text.value = ''; title.value = ''; tags.value = ''; source.value = '';
     } catch (e) {
       status.textContent = '';
+      save.hidden = false;
       toast(`存檔失敗：${e.message}`, 6000);
     } finally { save.disabled = false; }
+  }
+}
+
+/**
+ * 從一個網址做出筆記草稿。回傳 { draft, problem }；problem 是讀不到內容的原因（這時草稿只有連結）。
+ * 順序：一定讀不到的先擋掉 → 試著直接讀（網站允許時拿得到原文和原檔）→ 交給 AI 讀 → 都不行就只存連結。
+ */
+async function draftFromUrl(url, opts, say = () => {}) {
+  const kind = classifyUrl(url);
+  const site = sourceSite(url)?.site || url;
+  const o = { ...opts, source: url, type: opts.type === 'note' ? 'article' : opts.type };
+  const fileName = decodeURIComponent(new URL(url).pathname.split('/').pop() || '') || site;
+  const linkOnly = (problem, note = '', extra = {}) => ({
+    problem,
+    draft: finalize({ opts: o, meta: null, defaultTitle: opts.title || extra.title || fileName.replace(/\.[^.]+$/, '') || site, body: buildWebBody({ url, title: extra.title, videos: extra.videos || [], how: 'link', note: note || problem }) }),
   });
+
+  const bad = unreachableReason(url);
+  if (bad) return linkOnly(bad);
+  if (kind === 'gdoc') return linkOnly('Google 文件和雲端硬碟要登入才看得到，讀不到內容', 'Google 文件要登入才看得到，所以只存了連結。可以在 Google 文件裡「下載」成 PDF 或 Word 再上傳。');
+  if (kind === 'video' || kind === 'audio') return linkOnly('', '影片和音樂檔沒辦法讀內容，只存連結。', { videos: [url] });
+  if (kind === 'youtube') {
+    if (opts.ai && providerOf() === 'gemini') {
+      say('Gemini 看影片整理重點');
+      try {
+        const r = await readUrl({ url, kind });
+        if (!r.error && r.content) return { draft: finalize({ opts: o, meta: r.meta, defaultTitle: site, body: buildWebBody({ url, title: r.meta.title, content: r.content, videos: [url], how: 'ai' }) }) };
+        return linkOnly(r.error || 'Gemini 沒能整理這支影片', '', { videos: [url] });
+      } catch (e) { return linkOnly(`Gemini 看影片失敗：${e.message}`, '', { videos: [url] }); }
+    }
+    return linkOnly('', 'YouTube 影片要用 Gemini 才能整理重點（到「設定」選 Gemini），這次只存連結。', { videos: [url] });
+  }
+
+  say('直接讀網頁');
+  const direct = await fetchDirect(url);
+  if (direct && !direct.error) {
+    const ct = direct.contentType;
+    const name = fileName || 'download';
+    if (/pdf/.test(ct) || (kind === 'pdf' && /octet-stream/.test(ct))) {
+      const f = new File([direct.bytes], /\.pdf$/i.test(name) ? name : `${name}.pdf`, { type: 'application/pdf' });
+      return { draft: await draftFromFile(f, { ...o, type: opts.type === 'note' ? 'note' : opts.type, progress: (n, t) => say(`讀取 PDF 第 ${n} / ${t} 頁`) }) };
+    }
+    if (/^image\//.test(ct) && IMAGE.test(ct.split(';')[0])) {
+      const f = new File([direct.bytes], /\.[a-z0-9]+$/i.test(name) ? name : `${name}.${ct.split('/')[1].split(';')[0]}`, { type: ct.split(';')[0] });
+      return { draft: await draftFromFile(f, { ...o, type: opts.type }) };
+    }
+    if (/html|xml|text\/plain|markdown/.test(ct) || !ct) {
+      const raw = new TextDecoder().decode(direct.bytes);
+      const art = /html|xml/.test(ct) || /^\s*</.test(raw) ? htmlToArticle(raw, direct.finalUrl) : { title: '', markdown: raw, images: [], videos: [] };
+      if (textLength(art.markdown) >= 200 || !opts.ai) {
+        let imgs = [];
+        if (art.images.length) imgs = await downloadImages(art.images, { onProgress: (n, t) => say(`下載圖片 ${n}/${t}`) });
+        const content = useLocalImages(art.markdown, imgs);
+        if (opts.ai) say('AI 整理標題和摘要');
+        const meta = await aiMeta(o, { text: `${art.title}\n\n${content}`, hint: `網頁：${url}` });
+        const thin = textLength(art.markdown) < 200 ? '這個網頁的內容要靠網頁程式才顯示，這裡讀到的可能不完整。' : '';
+        const body = buildWebBody({ url, title: art.title, content, images: imgs, videos: art.videos, how: 'direct', note: thin });
+        return { draft: finalize({ opts: o, meta, defaultTitle: art.title || site, body, summary: art.description ? [art.description] : [], attachments: imgs.filter((x) => x.path).map((x) => ({ path: x.path, bytes: x.bytes })), relatedHint: art.markdown.slice(0, 300) }) };
+      }
+    }
+  }
+  if (direct?.error && /\b(404|410)\b/.test(direct.error)) return linkOnly(`${direct.error}，網址可能錯了或網頁已刪除`);
+
+  if (!opts.ai) {
+    return linkOnly(aiEnabled() ? '這個網站不允許網頁直接讀內容，要勾選「讓 AI…」才能讀' : '這個網站不允許網頁直接讀內容，到「設定」加上 Gemini（有免費額度）或 Claude 的金鑰後就能讀', '這個網站不允許直接讀內容，所以只存了連結。');
+  }
+  say(`${providerOf() === 'gemini' ? 'Gemini' : 'Claude'} 讀網頁`);
+  let r;
+  try { r = await readUrl({ url, kind }); } catch (e) { return linkOnly(e.message); }
+  if (r.error || !r.content) return linkOnly(r.error || 'AI 沒有讀到內容', '', { videos: r.videos });
+  let imgs = [];
+  if (r.images.length) imgs = await downloadImages(r.images.map((u) => ({ url: u, alt: '' })), { onProgress: (n, t) => say(`下載圖片 ${n}/${t}`) });
+  const content = useLocalImages(r.content, imgs);
+  const body = buildWebBody({ url, title: r.meta.title, content, images: imgs, videos: r.videos, how: 'ai' });
+  return { draft: finalize({ opts: o, meta: r.meta, defaultTitle: site, body, attachments: imgs.filter((x) => x.path).map((x) => ({ path: x.path, bytes: x.bytes })) }) };
 }
 
 /** 找出跟這段內容相關的既有筆記，當作 [[雙向連結]] 建議 */
