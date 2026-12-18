@@ -56,17 +56,21 @@ export function mountChat(root) {
   const newBtn = h('button', { class: 'btn small', type: 'button', title: '開始一段新對話' }, '＋ 新對話');
   const histList = h('div', { class: 'hist-list' });
   const drawer = h('aside', { class: 'chat-history', hidden: true, 'aria-label': '對話紀錄' },
-    h('div', { class: 'hist-head' }, h('strong', {}, '對話紀錄'), h('span', { class: 'muted small' }, '只存在這台裝置'),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': '關閉對話紀錄', onclick: () => toggleDrawer(false) }, '✕')),
+    h('div', { class: 'hist-head' }, h('strong', {}, '過去的問答'), h('span', { class: 'muted small' }, '只存在這台裝置'),
+      h('button', { class: 'icon-btn hist-close', type: 'button', 'aria-label': '關閉對話紀錄', onclick: () => toggleDrawer(false) }, '✕')),
+    h('button', { class: 'btn small hist-new', type: 'button', onclick: () => newBtn.click() }, '＋ 新對話'),
     histList);
 
   const composer = h('div', { class: 'composer' },
     input,
     h('div', { class: 'composer-row' }, mic, micHint, modeNote, h('span', { class: 'grow' }), send));
 
-  root.append(h('div', { class: 'chat' },
-    h('div', { class: 'chat-top' }, histBtn, title, newBtn),
-    drawer, log, composer));
+  // 寬的畫面：對話紀錄常駐在左側；窄的畫面（手機、右側開著原文時）：按「🕘 對話紀錄」才打開
+  root.append(h('div', { class: 'chat-shell' },
+    drawer,
+    h('div', { class: 'chat' },
+      h('div', { class: 'chat-top' }, histBtn, title, newBtn),
+      log, composer)));
 
   const refreshMode = () => {
     modeNote.textContent = aiEnabled() ? `${aiName()} 會根據你的筆記回答` : '搜尋模式：列出相關筆記段落';
@@ -197,7 +201,7 @@ export function mountChat(root) {
     if (!chats.length) { histList.replaceChildren(h('p', { class: 'muted small' }, '還沒有對話紀錄。')); return; }
     histList.replaceChildren(
       ...chats.map((c) => h('div', { class: `hist-item${c.id === chat.id ? ' current' : ''}` },
-        h('button', { type: 'button', class: 'hist-open', onclick: () => { if (busy) controller?.abort(); startChat(c); toggleDrawer(false); } },
+        h('button', { type: 'button', class: 'hist-open', 'aria-current': c.id === chat.id ? 'true' : null, onclick: () => { if (busy) controller?.abort(); startChat(loadChats().find((x) => x.id === c.id) || c); toggleDrawer(false); } },
           h('span', { class: 't' }, c.title || '（沒有標題）'), h('span', { class: 'd' }, `${when(c.updated)} · ${c.messages.filter((m) => m.role === 'user').length} 問`)),
         h('button', { type: 'button', class: 'icon-btn', 'aria-label': `刪除「${c.title}」`, title: '刪除這段對話', onclick: () => {
           if (!confirm(`刪除對話「${c.title}」？`)) return;
@@ -216,11 +220,13 @@ export function mountChat(root) {
     chat.title ||= (chat.messages.find((m) => m.role === 'user')?.text || '').replace(/\s+/g, ' ').slice(0, 30);
     title.textContent = chat.title || '新對話';
     saveChats([chat, ...loadChats().filter((c) => c.id !== chat.id)]);
+    renderHistory();
   }
 
   function startChat(c) {
     chat = c;
     title.textContent = c.title || '新對話';
+    renderHistory();
     log.replaceChildren();
     if (!c.messages.length) { log.append(emptyState()); return; }
     c.messages.forEach((m, i) => {
