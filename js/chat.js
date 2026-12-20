@@ -56,7 +56,7 @@ export function mountChat(root) {
   const newsBox = h('input', { type: 'checkbox', class: 'news-check' });
   try { newsBox.checked = localStorage.getItem(NEWS_KEY) === '1'; } catch { /* ignore */ }
   newsBox.addEventListener('change', () => { try { localStorage.setItem(NEWS_KEY, newsBox.checked ? '1' : '0'); } catch { /* ignore */ } });
-  const newsToggle = h('label', { class: 'news-toggle', title: '勾選後，也會從每日新聞摘要裡找答案' }, newsBox, '包含新聞');
+  const newsToggle = h('label', { class: 'news-toggle', title: '勾選後，也會從每日新聞摘要裡找答案。問題裡有「新聞」兩個字時會自動一起找' }, newsBox, '📰 包含新聞');
   const title = h('div', { class: 'chat-title' }, '新對話');
   const histBtn = h('button', { class: 'btn small', type: 'button', 'aria-expanded': 'false', title: '以前的對話' }, '🕘 對話紀錄');
   const newBtn = h('button', { class: 'btn small', type: 'button', title: '開始一段新對話' }, '＋ 新對話');
@@ -342,10 +342,10 @@ export function mountChat(root) {
     try {
       await vault.load();
       // 追問時把上一題一起拿去搜尋，例如「那它的設定呢？」
-      // 沒勾「包含新聞」時，把每日新聞的段落排除
-      const withNews = newsBox.checked;
+      // 沒勾「包含新聞」時，把每日新聞的段落排除；問題裡提到新聞就自動一起找
+      const withNews = newsBox.checked || asksForNews(q) || asksForNews(lastQuestion);
       const find = (s) => (withNews ? vault.search(s, { limit: 8 }) : vault.search(s, { limit: 24 }).filter((x) => !isNewsDoc(x.doc)).slice(0, 8));
-      let hits = find(q);
+      let hits = find(asksForNews(q) ? newsQuery(q) : q);
       if (lastQuestion && hits.length < 3) {
         const more = find(`${lastQuestion} ${q}`);
         const seen = new Set(hits.map((x) => x.doc.id));
@@ -389,6 +389,21 @@ export function mountChat(root) {
   }
 
   startChat(chat);
+}
+
+/** 問題本身就是在找新聞，例如「找一下關於某公司的新聞」 */
+export function asksForNews(q) {
+  return /新聞|時事|頭條|報導|news\b/i.test(String(q || ''));
+}
+
+/** 找新聞的問題拿掉「找一下關於…的新聞」這類字，只留要找的東西，不然「新聞」「關於」會蓋過真正的關鍵字 */
+export function newsQuery(q) {
+  const s = String(q || '')
+    .replace(/(幫我|請|可以)?(找|查|搜尋|搜)(一下|看看)?|關於|有關|相關的?|最近的?|今天的?|有沒有|是不是|有什麼|有哪些|什麼|哪些|重要的?|大事|的?(新聞|時事|頭條|報導)|news\b/gi, ' ')
+    .replace(/[「」"'“”？?！!。，,：:]/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+  // 只問「今天有什麼新聞」：找每日新聞的摘要
+  return s || '每日新聞 三行摘要';
 }
 
 /** 把回答裡的 [1]、[2] 變成可點的出處 */
