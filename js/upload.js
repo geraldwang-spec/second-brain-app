@@ -9,6 +9,17 @@ import { bytesToBase64 } from './github.js';
 import { extractPdf, buildFulltext, fulltextPath, fulltextSection, isFulltext } from './pdftext.js';
 
 const MAX_FILE = 25 * 1024 * 1024;
+/** 資料夾選「讓 AI 決定」時的值 */
+export const AUTO_FOLDER = '__auto__';
+const FOLDER_KEY = 'sb-upload-folder';
+const TYPE_KEY = 'sb-upload-type';
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
+
+/** 這篇要放的資料夾：選了「讓 AI 決定」就用 AI 建議的，沒有建議就放 00_Inbox */
+export function pickFolder(chosen, aiFolder) {
+  if (chosen && chosen !== AUTO_FOLDER) return chosen;
+  return aiFolder || '00_Inbox';
+}
 const IMAGE = /^image\/(png|jpe?g|gif|webp)$/;
 
 export function mountUpload(root) {
@@ -30,14 +41,21 @@ export function mountUpload(root) {
   const text = h('textarea', { rows: 6, placeholder: '直接貼上文章、對話、踩坑紀錄或學習心得…' });
   const title = h('input', { type: 'text', placeholder: '留空會用檔名，或讓 AI 取標題' });
   const type = h('select', {}, Object.entries(NOTE_TYPES).filter(([k]) => k !== 'news').map(([k, v]) => h('option', { value: k }, v)));
-  const folder = h('select', {}, FOLDERS.map((f) => h('option', { value: f }, f)));
+  if (NOTE_TYPES[store.get(TYPE_KEY)] && store.get(TYPE_KEY) !== 'news') type.value = store.get(TYPE_KEY);
+  type.addEventListener('change', () => store.set(TYPE_KEY, type.value));
+  // 存放位置只有這一個設定：網址、檔案、貼上的文字都存到這裡，選了會記在這台裝置
+  const autoOpt = () => h('option', { value: AUTO_FOLDER }, '🤖 讓 AI 決定（沒有 AI 時放 00_Inbox）');
+  const folder = h('select', {}, autoOpt(), FOLDERS.map((f) => h('option', { value: f }, f)));
+  folder.value = store.get(FOLDER_KEY) || AUTO_FOLDER;
+  if (!folder.value) folder.value = AUTO_FOLDER;
   // 資料夾選單跟著書庫的類別（含自己新增的）更新
   const syncFolders = () => {
-    const cur = folder.value;
+    const cur = store.get(FOLDER_KEY) || folder.value || AUTO_FOLDER;
     const list = folderOptions(vault.files);
-    folder.replaceChildren(...list.map((o) => h('option', { value: o.value }, o.text)));
-    folder.value = list.some((o) => o.value === cur) ? cur : '00_Inbox';
+    folder.replaceChildren(autoOpt(), ...list.map((o) => h('option', { value: o.value }, o.text)));
+    folder.value = cur === AUTO_FOLDER || list.some((o) => o.value === cur) ? cur : AUTO_FOLDER;
   };
+  folder.addEventListener('change', () => { store.set(FOLDER_KEY, folder.value); refolderDrafts(); });
   vault.addEventListener('change', syncFolders);
   root.addEventListener('view-shown', syncFolders);
   const tags = h('input', { type: 'text', placeholder: '例如：python, 爬蟲' });
@@ -58,8 +76,23 @@ export function mountUpload(root) {
   const urlStatus = h('p', { class: 'muted' });
   const urlProblems = h('ul', { class: 'url-problems' });
 
+  const folderHint = h('p', { class: 'muted' });
+  const showHint = () => {
+    folderHint.textContent = folder.value === AUTO_FOLDER
+      ? (useAI.checked && aiEnabled() ? '由 AI 依內容挑資料夾；想固定放哪裡就直接選。' : '沒有開 AI 時放 00_Inbox。')
+      : `網址、檔案、貼上的文字都會存到「${folder.value}」。圖片和 PDF 原檔照 Obsidian 的習慣固定放 _attachments，筆記裡會連過去。`;
+  };
+  folder.addEventListener('change', showHint);
+
   root.append(
     h('h2', {}, '上傳資料'),
+    h('div', { class: 'card upload-settings' },
+      h('div', { class: 'row' },
+        h('div', { class: 'field' }, h('label', {}, '存到哪個資料夾'), folder),
+        h('div', { class: 'field' }, h('label', {}, '類型'), type),
+        h('div', { class: 'field' }, h('label', {}, '標籤'), tags)),
+      folderHint,
+      h('div', { class: 'row' }, useAI, aiLabel)),
     h('div', { class: 'card' },
       h('div', { class: 'field' }, h('label', {}, '從網址做筆記'), h('div', { class: 'row url-row' }, urlInput, urlBtn)),
       h('div', { class: 'row' }, autoSave, h('label', { for: 'url-autosave' }, ' 讀好後直接存到筆記庫（不先看預覽）')),
@@ -70,12 +103,7 @@ export function mountUpload(root) {
       h('div', { class: 'field' }, h('label', {}, '或直接貼上文字'), text),
       h('div', { class: 'row' },
         h('div', { class: 'field' }, h('label', {}, '標題'), title),
-        h('div', { class: 'field' }, h('label', {}, '類型'), type),
-        h('div', { class: 'field' }, h('label', {}, '資料夾'), folder)),
-      h('div', { class: 'row' },
-        h('div', { class: 'field' }, h('label', {}, '標籤'), tags),
         h('div', { class: 'field' }, h('label', {}, '來源'), source)),
-      h('div', { class: 'row', style: 'margin-bottom:12px' }, useAI, aiLabel),
       h('div', { class: 'row' }, prepare, status)),
     previewBox,
     h('div', { class: 'row', style: 'margin-bottom:40px' }, save));
@@ -85,8 +113,10 @@ export function mountUpload(root) {
     if (useAI.disabled) { useAI.checked = false; aiLabel.title = '到「設定」加上 Claude 或 Gemini 的 API 金鑰後可用'; }
     else if (!useAI.dataset.touched) useAI.checked = true;
   };
-  useAI.addEventListener('change', () => { useAI.dataset.touched = '1'; });
+  useAI.addEventListener('change', () => { useAI.dataset.touched = '1'; showHint(); });
   refreshAI();
+  showHint();
+  root.addEventListener('view-shown', showHint);
   root.addEventListener('view-shown', refreshAI);
 
   const addFiles = (fl) => {
@@ -198,7 +228,8 @@ export function mountUpload(root) {
     previewBox.replaceChildren(...drafts.map((d) => {
       const pathInput = h('input', { type: 'text', value: d.notePath });
       const ta = h('textarea', {}, d.md);
-      pathInput.addEventListener('input', () => { d.notePath = pathInput.value.trim(); });
+      d.input = pathInput;
+      pathInput.addEventListener('input', () => { d.notePath = pathInput.value.trim(); d.edited = true; });
       ta.addEventListener('input', () => { d.md = ta.value; });
       return h('div', { class: 'card preview-note' },
         h('div', { class: 'field' }, h('label', {}, '筆記位置'), pathInput),
@@ -206,6 +237,15 @@ export function mountUpload(root) {
         d.pdf?.pages.length ? h('p', { class: 'muted' }, `PDF 全文：讀到 ${d.pdf.pages.length} 頁有文字（共 ${d.pdf.numPages} 頁），會另外存成 ${fulltextPath(d.pdf.pdfPath)}，對話查詢會搜尋全文。`) : null,
         ta);
     }));
+  }
+
+  // 預覽出來後才改資料夾：還沒手動改過位置的筆記跟著搬
+  function refolderDrafts() {
+    for (const d of drafts) {
+      if (d.edited || !d.notePath) continue;
+      d.notePath = `${pickFolder(folder.value, d.aiFolder)}/${d.notePath.split('/').pop()}`;
+      if (d.input) d.input.value = d.notePath;
+    }
   }
 
   save.addEventListener('click', () => doSave());
@@ -334,19 +374,19 @@ async function aiMeta(opts, payload) {
 
 function finalize({ opts, meta, defaultTitle, body, summary = [], attachments = [], relatedHint = '' }) {
   const t = safeTitle(opts.title || meta?.title || defaultTitle);
-  const folder = opts.folder !== '00_Inbox' ? opts.folder : (meta?.folder || '00_Inbox');
+  const folder = pickFolder(opts.folder, meta?.folder);
   const type = opts.type !== 'note' ? opts.type : (meta?.type || opts.type);
   const tagList = [...new Set([...opts.tags, ...(meta?.tags || [])])];
   const sum = meta?.summary?.length ? meta.summary : summary;
   const md = buildNote({ type, tags: tagList, source: opts.source, summary: sum, body, related: relatedNotes(`${t} ${sum.join(' ')} ${relatedHint || body.slice(0, 300)}`) });
-  return { notePath: `${folder}/${noteFileName(t)}`, md, attachments };
+  return { notePath: `${folder}/${noteFileName(t)}`, md, attachments, aiFolder: meta?.folder || '' };
 }
 
 async function draftFromText(raw, opts) {
   const { data, body } = parseFrontmatter(raw);
   if (Object.keys(data).length && data.type) {
     // 已經是符合格式的筆記：原樣保存
-    return { notePath: `${opts.folder}/${noteFileName(opts.title || firstLine(body))}`, md: raw, attachments: [] };
+    return { notePath: `${pickFolder(opts.folder)}/${noteFileName(opts.title || firstLine(body))}`, md: raw, attachments: [] };
   }
   const meta = await aiMeta(opts, { text: raw, hint: opts.source ? `來源：${opts.source}` : '' });
   return finalize({ opts, meta, defaultTitle: firstLine(raw), body: raw.trim() });
@@ -361,7 +401,7 @@ async function draftFromFile(file, opts) {
   if (/^(md|markdown|txt)$/.test(ext) || file.type.startsWith('text/')) {
     const raw = new TextDecoder().decode(bytes);
     const { data } = parseFrontmatter(raw);
-    if (data.type) return { notePath: `${opts.folder}/${noteFileName(opts.title || base)}`, md: raw, attachments: [] };
+    if (data.type) return { notePath: `${pickFolder(opts.folder)}/${noteFileName(opts.title || base)}`, md: raw, attachments: [] };
     const meta = await aiMeta(opts, { text: raw, hint: `檔名：${name}` });
     return finalize({ opts, meta, defaultTitle: base, body: raw.trim() });
   }

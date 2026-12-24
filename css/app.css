@@ -304,3 +304,8 @@ label.check input { width: 20px; height: 20px; }
 .md li.hl, .md td.hl, .md th.hl { box-shadow: none; }
 mark.hl { scroll-margin-top: 48px; padding: 1px 0; }
 .hl-miss { font-size: .9em; padding: 6px 10px; border-left: 3px solid var(--border, #d0d7de); margin: 0 0 10px; }
+
+/* 上傳頁：存放設定放最上面，所有方式共用 */
+.upload-settings { border-color: var(--accent); }
+.upload-settings .row .field { flex: 1 1 160px; }
+.upload-settings > p.muted { margin: 4px 0 8px; font-size: 13px; }
