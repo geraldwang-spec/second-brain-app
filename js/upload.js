@@ -39,7 +39,7 @@ export function mountUpload(root) {
     fileInput, camInput, list);
 
   const text = h('textarea', { rows: 6, placeholder: '直接貼上文章、對話、踩坑紀錄或學習心得…' });
-  const title = h('input', { type: 'text', placeholder: '留空會用檔名，或讓 AI 取標題' });
+  const title = h('input', { type: 'text', placeholder: '留空：AI 取標題，或用第一行、檔名' });
   const type = h('select', {}, Object.entries(NOTE_TYPES).filter(([k]) => k !== 'news').map(([k, v]) => h('option', { value: k }, v)));
   if (NOTE_TYPES[store.get(TYPE_KEY)] && store.get(TYPE_KEY) !== 'news') type.value = store.get(TYPE_KEY);
   type.addEventListener('change', () => store.set(TYPE_KEY, type.value));
@@ -88,6 +88,8 @@ export function mountUpload(root) {
     h('h2', {}, '上傳資料'),
     h('div', { class: 'card upload-settings' },
       h('div', { class: 'row' },
+        h('div', { class: 'field' }, h('label', {}, '標題（筆記的檔名）'), title)),
+      h('div', { class: 'row' },
         h('div', { class: 'field' }, h('label', {}, '存到哪個資料夾'), folder),
         h('div', { class: 'field' }, h('label', {}, '類型'), type),
         h('div', { class: 'field' }, h('label', {}, '標籤'), tags)),
@@ -102,7 +104,6 @@ export function mountUpload(root) {
     h('div', { class: 'card' },
       h('div', { class: 'field' }, h('label', {}, '或直接貼上文字'), text),
       h('div', { class: 'row' },
-        h('div', { class: 'field' }, h('label', {}, '標題'), title),
         h('div', { class: 'field' }, h('label', {}, '來源'), source)),
       h('div', { class: 'row' }, prepare, status)),
     previewBox,
@@ -155,6 +156,7 @@ export function mountUpload(root) {
       await vault.load().catch(() => {});
       drafts = [];
       const problems = [];
+      if (urls.length > 1 && title.value.trim()) toast('這次有好幾個網址，標題欄先不用，每篇各自取名', 5000);
       const opts = { title: urls.length === 1 ? title.value.trim() : '', type: type.value, folder: folder.value, tags: parseTags(tags.value), ai: useAI.checked && aiEnabled() };
       for (const [i, url] of urls.entries()) {
         const label = `讀取網址 ${i + 1}/${urls.length}：${sourceSite(url)?.site || url}`;
@@ -202,7 +204,10 @@ export function mountUpload(root) {
         const first = text.value.trim().split('\n')[0].trim();
         if (/^https?:\/\/\S+$/i.test(first)) source.value = first;
       }
-      const opts = { title: title.value.trim(), type: type.value, folder: folder.value, tags: parseTags(tags.value), source: source.value.trim(), ai: useAI.checked };
+      // 標題只在這次只存一篇時用；一次存好幾篇時各自取名，免得全部同名
+      const count = (text.value.trim() ? 1 : 0) + files.length;
+      const opts = { title: count === 1 ? title.value.trim() : '', type: type.value, folder: folder.value, tags: parseTags(tags.value), source: source.value.trim(), ai: useAI.checked };
+      if (count > 1 && title.value.trim()) toast('這次有好幾篇，標題欄先不用，每篇各自取名；存檔前可以在預覽裡改位置和檔名', 5000);
       if (text.value.trim()) {
         status.textContent = '整理貼上的文字…';
         drafts.push(await draftFromText(text.value, opts));
@@ -211,7 +216,7 @@ export function mountUpload(root) {
         status.textContent = `整理檔案 ${i + 1}/${files.length}：${f.name}…`;
         const label = `整理檔案 ${i + 1}/${files.length}：${f.name}`;
         drafts.push(await draftFromFile(f, {
-          ...opts, title: files.length === 1 && !text.value.trim() ? opts.title : '',
+          ...opts,
           progress: (n, total) => { status.textContent = `${label}（讀取 PDF 第 ${n} / ${total} 頁）…`; },
         }));
       }
